@@ -5,12 +5,13 @@ import { b8Active, B8_MAX_WAIT_MS, B8_QUIET_MS, describeEvent, isB8Trigger, plai
 import type { AiFeature } from "@/ai/types";
 import { medHabits, type MiosEvent } from "@/core";
 import { callAi, toAiTask, useAi } from "@/state/ai";
-import { useMios } from "@/state/store";
+import { onLocalEvents, useMios } from "@/state/store";
 
 /**
  * Invisible worker mounted once in the app shell.
- * - B8: watches the event log; after a burst of cognitive actions or AI use
- *   goes quiet, sends one background review. Silent: no notification.
+ * - B8: watches what's done in this tab; after a burst of cognitive actions
+ *   or AI use goes quiet, sends one background review. Silent: no
+ *   notification. Activity from another tab or device is reviewed there, once.
  * - Teen stage: keeps a few pop-up questions ready for each AI feature.
  */
 export function AiRuntime() {
@@ -18,7 +19,6 @@ export function AiRuntime() {
     let pending: MiosEvent[] = [];
     let quiet: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
-    let seen = useMios.getState().events.length;
 
     const flush = async () => {
       clearTimeout(quiet);
@@ -41,11 +41,8 @@ export function AiRuntime() {
       if (r.ok) useAi.getState().recordAnalysis(r.result, batch.map((e) => describeEvent(e, byId)));
     };
 
-    const unsubscribe = useMios.subscribe((state) => {
-      if (state.events.length < seen) seen = 0; // data was reset or imported
-      const fresh = state.events.slice(seen);
-      seen = state.events.length;
-      if (!b8Active(state.settings.stage)) return;
+    const unsubscribe = onLocalEvents((fresh) => {
+      if (!b8Active(useMios.getState().settings.stage)) return;
       const triggers = fresh.filter(isB8Trigger);
       if (!triggers.length) return;
       pending.push(...triggers);

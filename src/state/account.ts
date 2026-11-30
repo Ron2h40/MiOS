@@ -41,21 +41,29 @@ const set = (patch: Partial<AccountState>) => useAccount.setState(patch);
 
 const BASE_KEY = "mios:sync:v1";
 
-type BaseStore = { uid: string; base: Record<string, Record<string, string>> };
+/** `base`: a fingerprint of every item. `text`: the full JSON, for collections that merge field by field. */
+type BaseStore = { uid: string; base: Record<string, Record<string, string>>; text?: Record<string, Record<string, string>> };
+type Maps = Map<string, Map<string, string>>;
 
-const loadBase = (uid: string): Map<string, Map<string, string>> | null => {
+const toMaps = (o: Record<string, Record<string, string>> = {}): Maps =>
+  new Map(Object.entries(o).map(([name, ids]) => [name, new Map(Object.entries(ids))]));
+
+const loadSaved = (uid: string): { base: Maps; text: Maps } | null => {
   try {
     const saved = JSON.parse(localStorage.getItem(BASE_KEY) ?? "null") as BaseStore | null;
     if (!saved || saved.uid !== uid) return null;
-    return new Map(Object.entries(saved.base).map(([name, ids]) => [name, new Map(Object.entries(ids))]));
+    return { base: toMaps(saved.base), text: toMaps(saved.text) };
   } catch {
     return null;
   }
 };
 
-const saveBase = (uid: string, base: Map<string, Map<string, string>>) => {
-  const out: BaseStore = { uid, base: {} };
+const loadBase = (uid: string): Maps | null => loadSaved(uid)?.base ?? null;
+
+const saveBase = (uid: string, base: Maps, text: Maps = new Map()) => {
+  const out: BaseStore = { uid, base: {}, text: {} };
   for (const [name, ids] of base) out.base[name] = Object.fromEntries(ids);
+  for (const [name, ids] of text) out.text![name] = Object.fromEntries(ids);
   try {
     localStorage.setItem(BASE_KEY, JSON.stringify(out));
   } catch {
@@ -98,6 +106,8 @@ const SIDES = [MIOS, AI] as unknown as Side<unknown>[];
 interface Session {
   uid: string;
   base: Map<string, Map<string, string>>;
+  /** Last-synced JSON per item, for collections that merge field by field. */
+  text: Map<string, Map<string, string>>;
   stops: (() => void)[];
   timer?: ReturnType<typeof setTimeout>;
   /** Collections the security rules refuse: left alone, everything else keeps syncing. */
@@ -116,6 +126,31 @@ const baseOf = (s: Session, name: string) => {
   let b = s.base.get(name);
   if (!b) s.base.set(name, (b = new Map()));
   return b;
+};
+
+const textOf = (s: Session, name: string) => {
+  let t = s.text.get(name);
+  if (!t) s.text.set(name, (t = new Map()));
+  return t;
+};
+
+/** Record an item as synced (JSON) or gone (null). */
+const markSynced = (s: Session, c: Collection<unknown>, id: string, v: string | null) => {
+  const base = baseOf(s, c.name);
+  const text = textOf(s, c.name);
+  if (v === null) {
+    base.delete(id);
+    text.delete(id);
+    return;
+  }
+  base.set(id, hashOf(v));
+  if (c.keepsBase) text.set(id, v);
+};
+
+/** The last-synced JSON of an item, if kept and still current. */
+const syncedText = (s: Session, name: string, id: string): string | undefined => {
+  const t = s.text.get(name)?.get(id);
+  return t !== undefined && s.base.get(name)?.get(id) === hashOf(t) ? t : undefined;
 };
 
 /** Send this browser's changes (since the last sync) to the account. */
@@ -148,13 +183,10 @@ const flush = async (s: Session): Promise<void> => {
           continue;
         }
         if (s.stopped) return;
-        for (const [id, v] of changes) {
-          if (v === null) base.delete(id);
-          else base.set(id, hashOf(v));
-        }
+        for (const [id, v] of changes) markSynced(s, c, id, v);
       }
     }
-    if (wrote) saveBase(s.uid, s.base);
+    if (wrote) saveBase(s.uid, s.base, s.text);
     syncedState(s);
   } catch (e) {
     set({ phase: "error", message: syncMessage(e) });
@@ -182,8 +214,9 @@ const onRemote = (s: Session, side: Side<unknown>, c: Collection<unknown>, chang
   for (const { id, v } of changes) {
     const l = local.get(id);
     const clean = l === undefined ? !base.has(id) || v === null : base.get(id) === hashOf(l);
-    if (v === null) base.delete(id);
-    else base.set(id, hashOf(v));
+    // How it was before either change, for settling it field by field.
+    const before = syncedText(s, c.name, id);
+    markSynced(s, c, id, v);
     if (clean) {
       if ((l ?? null) !== v) toLocal.set(id, v);
       continue;
@@ -191,12 +224,12 @@ const onRemote = (s: Session, side: Side<unknown>, c: Collection<unknown>, chang
     // Changed here too, and not saved yet: settle it, and save the result.
     pending = true;
     if (l !== undefined && v !== null && c.merge) {
-      const merged = c.merge(l, v, id);
+      const merged = c.merge(l, v, id, before);
       if (merged !== l) toLocal.set(id, merged);
     }
   }
   if (toLocal.size) side.set(c.apply(side.get(), toLocal));
-  saveBase(s.uid, s.base);
+  saveBase(s.uid, s.base, s.text);
   if (pending) schedule(s);
 };
 
@@ -240,7 +273,7 @@ const syncedState = (s: Session) => {
 /** Start syncing an account: reconcile with the account, then keep both in step. */
 const start = async (uid: string): Promise<void> => {
   stop();
-  const s: Session = { uid, base: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false };
+  const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false };
   session = s;
   set({ phase: "starting", message: undefined, choice: undefined });
   try {
@@ -261,8 +294,10 @@ const start = async (uid: string): Promise<void> => {
     if (!remote.size && firstRefusal) throw firstRefusal;
     if (s.stopped) return;
 
-    let base: Map<string, Map<string, string>> = loadBase(uid) ?? new Map();
-    const firstTime = !loadBase(uid);
+    const saved = loadSaved(uid);
+    let base: Map<string, Map<string, string>> = saved?.base ?? new Map();
+    let text: Map<string, Map<string, string>> = saved?.text ?? new Map();
+    const firstTime = !saved;
     const remoteTasks = (remote.get("tasks")?.size ?? 0) + (remote.get("archive")?.size ?? 0);
     const localTasks = counts(useMios.getState());
     if (firstTime && remoteTasks > 0 && localTasks > 0) {
@@ -275,8 +310,13 @@ const start = async (uid: string): Promise<void> => {
       if (!keepLocal) {
         // Treat this browser's data as already synced, so the account's copy replaces it.
         base = new Map();
+        text = new Map();
         for (const side of SIDES) {
-          for (const c of side.collections) base.set(c.name, new Map([...c.read(side.get())].map(([id, v]) => [id, hashOf(v)])));
+          for (const c of side.collections) {
+            const items = c.read(side.get());
+            base.set(c.name, new Map([...items].map(([id, v]) => [id, hashOf(v)])));
+            if (c.keepsBase) text.set(c.name, new Map(items));
+          }
         }
       }
     }
@@ -284,7 +324,7 @@ const start = async (uid: string): Promise<void> => {
     for (const side of SIDES) {
       for (const c of side.collections) {
         if (s.blocked.has(c.name)) continue;
-        const plan = reconcile(c.read(side.get()), remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge);
+        const plan = reconcile(c.read(side.get()), remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name));
         if (plan.toLocal.size) side.set(c.apply(side.get(), plan.toLocal));
         if (plan.toRemote.size) {
           try {
@@ -297,9 +337,19 @@ const start = async (uid: string): Promise<void> => {
         }
         if (s.stopped) return;
         s.base.set(c.name, plan.base);
+        if (c.keepsBase) {
+          // Both sides now hold the same JSON for every item: keep it for the next merge.
+          const now = c.read(side.get());
+          const kept = new Map<string, string>();
+          for (const [id, h] of plan.base) {
+            const v = now.get(id);
+            if (v !== undefined && hashOf(v) === h) kept.set(id, v);
+          }
+          s.text.set(c.name, kept);
+        }
       }
     }
-    saveBase(uid, s.base);
+    saveBase(uid, s.base, s.text);
     syncedState(s);
 
     for (const side of SIDES) {

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { computeStreak, keepReason, staleOccurrences, type CalendarEvent, type Task } from "@/core";
+import { calendarTaskId, computeStreak, keepReason, staleOccurrences, type CalendarEvent, type Task } from "@/core";
+import { googleEventId } from "@/integrations/google/mapping";
+import { onLocalEvents } from "../store";
 import { makeTask } from "@/core/__tests__/fixtures";
 import { useMios } from "../store";
 
@@ -349,5 +351,67 @@ describe("one task per day, across tabs and devices", () => {
     // What the app runs whenever tasks change: no need to wait for the next open.
     st().dropDuplicateDays();
     expect(byTitle("Plan the day").map((t) => t.id)).toEqual([mine.id]);
+  });
+});
+
+describe("calendar items added every time, across tabs and devices", () => {
+  const shift = (d: number): CalendarEvent => ({
+    key: `team-standup@example.com|${iso(d, 9)}`,
+    uid: "team-standup@example.com",
+    recurring: true,
+    title: "Standup",
+    start: iso(d, 9),
+    end: iso(d, 9, 15),
+    allDay: false,
+    sourceId: "x",
+  });
+  const setUp = () => {
+    st().importCalendar({ fileName: "work.ics", events: [shift(0), shift(1), shift(2)] });
+    st().sortCalendarItems([{ eventKey: shift(0).key, choice: "task", scope: "series", mode: "work", timing: "start" }]);
+  };
+  const standups = () => byTitle("Standup").filter((t) => t.state !== "done");
+
+  it("two tabs adding today's occurrence make the same task", () => {
+    setUp();
+    const saved = structuredClone({ tasks: st().tasks, archive: st().archive, events: st().events, calendarDecisions: st().calendarDecisions });
+    openAt(1, 8);
+    const tabOne = standups().map((t) => t.id);
+    useMios.setState(structuredClone(saved));
+    openAt(1, 8);
+    expect(standups().map((t) => t.id)).toEqual(tabOne);
+    expect(tabOne).toEqual([calendarTaskId(shift(1).key)]);
+  });
+
+  it("shared ids stay distinct and valid as Google event ids", () => {
+    const a = calendarTaskId(shift(1).key);
+    const b = calendarTaskId(shift(2).key);
+    expect(a).not.toBe(b);
+    expect(googleEventId("block", a)).not.toBe(googleEventId("block", b));
+    expect(googleEventId("block", a)).toMatch(/^[0-9a-v]{5,1024}$/);
+  });
+
+  it("an old-style extra copy of an occurrence is dropped, keeping the shared-id one", () => {
+    setUp();
+    openAt(1, 8);
+    const mine = standups().find((t) => t.source?.eventKey === shift(1).key)!;
+    const old: Task = { ...mine, id: "old-random-id", createdAt: iso(1, 7, 59), updatedAt: iso(1, 7, 59), stateChangedAt: iso(1, 7, 59) };
+    useMios.setState((s) => ({ tasks: [...s.tasks, old] }));
+    st().dropDuplicateDays();
+    expect(standups().filter((t) => t.source?.eventKey === shift(1).key).map((t) => t.id)).toEqual([mine.id]);
+  });
+});
+
+describe("the background AI review", () => {
+  it("hears about activity done in this tab, never activity arriving from another tab or device", () => {
+    const heard: string[] = [];
+    const stop = onLocalEvents((events) => heard.push(...events.map((e) => e.type)));
+    st().addTask({ title: "Here", mode: "daily-life", priority: 3 });
+    expect(heard).toEqual(["task_created"]);
+
+    // Another tab's or device's activity arrives through storage or sync.
+    const arrived = { type: "task_created", at: iso(0, 9), stage: "child", taskId: "elsewhere", mode: "daily-life", isInterrupt: false } as const;
+    useMios.setState((s) => ({ events: [...s.events, arrived] }));
+    expect(heard).toEqual(["task_created"]);
+    stop();
   });
 });

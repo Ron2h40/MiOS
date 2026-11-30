@@ -1,0 +1,449 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Task } from "@/core";
+
+/**
+ * Sync between devices, end to end. This device is the real app: the real
+ * store and the real sync session. The account is an in-memory stand-in for
+ * Firestore, and "the other device" writes to it exactly what its own sync
+ * would write (whole items as JSON), which reaches this device the way real
+ * changes do.
+ */
+
+const fake = vi.hoisted(() => {
+  const cols = new Map<string, Map<string, string>>();
+  const listeners = new Map<string, Set<(c: { id: string; v: string | null }[]) => void>>();
+  const state = { offline: false, account: null as null | ((a: unknown) => void) };
+  const col = (name: string) => {
+    let c = cols.get(name);
+    if (!c) cols.set(name, (c = new Map()));
+    return c;
+  };
+  const unavailable = () => Object.assign(new Error("offline"), { code: "unavailable" });
+  return { cols, listeners, state, col, unavailable };
+});
+
+vi.mock("@/integrations/firebase/remote", () => ({
+  readAll: async (_uid: string, name: string) => {
+    if (fake.state.offline) throw fake.unavailable();
+    return new Map(fake.col(name));
+  },
+  writeAll: async (_uid: string, name: string, changes: ReadonlyMap<string, string | null>) => {
+    if (fake.state.offline) throw fake.unavailable();
+    const c = fake.col(name);
+    for (const [id, v] of changes) {
+      if (v === null) c.delete(id);
+      else c.set(id, v);
+    }
+  },
+  deleteAll: async (_uid: string, names: readonly string[]) => {
+    for (const n of names) fake.cols.delete(n);
+    return [];
+  },
+  isDenied: (e: unknown) => (e as { code?: string })?.code === "permission-denied",
+  listen: (_uid: string, name: string, on: (c: { id: string; v: string | null }[]) => void) => {
+    let set = fake.listeners.get(name);
+    if (!set) fake.listeners.set(name, (set = new Set()));
+    set.add(on);
+    return () => set.delete(on);
+  },
+}));
+vi.mock("@/integrations/firebase/auth", async (orig) => ({
+  ...(await orig<object>()),
+  watchAccount: (cb: (a: unknown) => void) => {
+    fake.state.account = cb;
+    return () => {};
+  },
+  confirmItsYou: async () => {},
+  deleteSignIn: async () => {},
+  idToken: async () => null,
+}));
+vi.mock("@/integrations/firebase/client", async (orig) => ({ ...(await orig<object>()), firebaseConfigured: () => true }));
+
+// A browser's storage and page, which sync uses (Node has neither).
+const storage = new Map<string, string>();
+Object.assign(globalThis, {
+  localStorage: {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, String(v)),
+    removeItem: (k: string) => void storage.delete(k),
+  },
+  document: { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} },
+});
+
+const { chooseFirstSync, deleteAccount, forgetLocalData, retrySync, startAccountWatch, useAccount } = await import("../account");
+const { useMios } = await import("../store");
+const { useAi } = await import("../ai");
+
+const st = () => useMios.getState();
+const ME = { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "password" as const };
+
+/** Let saves (0.8 s after a change) and replies run. */
+const settle = async (ms = 1500) => {
+  for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(ms / 5);
+};
+const tick = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+
+let stopWatch: (() => void) | undefined;
+const signIn = async () => {
+  stopWatch = startAccountWatch();
+  fake.state.account!(ME);
+  await settle();
+};
+
+/** What the account holds. */
+const remote = <T = unknown>(name: string, id: string): T | undefined => {
+  const v = fake.cols.get(name)?.get(id);
+  return v === undefined ? undefined : (JSON.parse(v) as T);
+};
+const remoteTask = (id: string) => remote<Task>("tasks", id);
+
+/** The other device: writes what its sync would write, and it arrives here as it would. */
+const other = {
+  put(name: string, id: string, value: unknown) {
+    const v = JSON.stringify(value);
+    fake.col(name).set(id, v);
+    fake.listeners.get(name)?.forEach((on) => on([{ id, v }]));
+  },
+  remove(name: string, id: string) {
+    fake.col(name).delete(id);
+    fake.listeners.get(name)?.forEach((on) => on([{ id, v: null }]));
+  },
+  edit<T>(name: string, id: string, fn: (x: T) => T) {
+    this.put(name, id, fn(remote<T>(name, id)!));
+  },
+  /** Changes made while this device can't hear them (offline). */
+  quietPut(name: string, id: string, value: unknown) {
+    fake.col(name).set(id, JSON.stringify(value));
+  },
+};
+
+const add = (title: string) => st().addTask({ title, mode: "daily-life", priority: 3 });
+const task = (id: string) => st().tasks.find((t) => t.id === id);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.setSystemTime(new Date(2026, 10, 30, 9, 0));
+  fake.cols.clear();
+  fake.listeners.clear();
+  fake.state.offline = false;
+  storage.clear();
+  st().reset();
+  useAi.getState().reset();
+  useAccount.setState({ status: "guest", account: null, phase: "off", message: undefined, choice: undefined });
+});
+
+afterEach(() => {
+  stopWatch?.();
+  forgetLocalData();
+  vi.useRealTimers();
+});
+
+// ---------------------------------------------------------------------------
+
+describe("every kind of data travels both ways", () => {
+  it("tasks: added, edited, finished and deleted here reach the account", async () => {
+    await signIn();
+    const a = add("Essay");
+    const b = add("Laundry");
+    await settle();
+    expect(remoteTask(a.id)?.title).toBe("Essay");
+
+    st().updateTask(a.id, { priority: 1 });
+    st().setTaskState(a.id, "running");
+    st().setTaskState(a.id, "done");
+    st().deleteTask(b.id);
+    await settle();
+    expect(remoteTask(a.id)).toMatchObject({ priority: 1, state: "done" });
+    expect(remoteTask(b.id)).toBeUndefined();
+    expect(remote<{ reason: string }>("archive", b.id)?.reason).toBe("deleted");
+    expect(useAccount.getState().phase).toBe("synced");
+  });
+
+  it("tasks: added, edited and deleted on the other device arrive here", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+    other.put("tasks", "t-other", { ...remoteTask(a.id)!, id: "t-other", title: "From the phone" });
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, title: "Essay draft" }));
+    await settle();
+    expect(task("t-other")?.title).toBe("From the phone");
+    expect(task(a.id)?.title).toBe("Essay draft");
+    other.remove("tasks", "t-other");
+    await settle();
+    expect(task("t-other")).toBeUndefined();
+  });
+
+  it("activity, repeats, resources, medicines, calendars, stats cards and settings all sync", async () => {
+    await signIn();
+    const rep = st().addRepeatingTask({ title: "Stretch", mode: "daily-life", priority: 3 }, { kind: "daily" });
+    const entry = st().logResource("coffee");
+    const med = st().addMed({ name: "Vitamin D", doses: [{ id: "d1", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    st().takeDose(med.id, "d1");
+    st().importCalendar({
+      fileName: "work.ics",
+      events: [{ key: "standup|1", uid: "standup", title: "Standup", start: new Date(2026, 10, 30, 10).toISOString(), end: new Date(2026, 10, 30, 10, 15).toISOString(), allDay: false, recurring: false, sourceId: "x" }],
+    });
+    st().sortCalendarItems([{ eventKey: "standup|1", choice: "busy", scope: "once", mode: "work" }]);
+    st().saveWrap({ key: "week:2026-11-23", kind: "weekly", title: "Your week", periodLabel: "Nov 23–29", createdAt: new Date().toISOString(), cards: [] });
+    st().setTolerance("coffee", "high" as never);
+    st().updateSettings({ runningCap: 2 });
+    useAi.getState().recordAnalysis({ summary: "Steady week.", notes: [] } as never, ["test"]);
+    await settle();
+
+    const names = [...fake.cols.keys()].filter((n) => (fake.cols.get(n)?.size ?? 0) > 0).sort();
+    // Everything but deleted tasks (none deleted here).
+    expect(names).toEqual(
+      ["aiLog", "aiMeta", "calendarEvents", "calendarSources", "events", "medLogs", "meds", "meta", "repeats", "resources", "tasks", "wraps"],
+    );
+    expect(remote("repeats", rep.repeat!.seriesId)).toBeDefined();
+    expect(remote("resources", entry.id)).toBeDefined();
+    expect(remote<{ runningCap: number }>("meta", "settings")?.runningCap).toBe(2);
+    expect(remote<Record<string, unknown>>("meta", "calendarDecisions")).toHaveProperty(["once:standup|1"]);
+    expect(remote<Record<string, unknown>>("meta", "tolerances")).toHaveProperty("coffee");
+    expect(remote<Record<string, unknown>>("meta", "celebrated")).toHaveProperty(["week:2026-11-23"]);
+  });
+
+  it("a fresh browser signing in gets everything back", async () => {
+    await signIn();
+    const a = add("Essay");
+    st().logResource("water");
+    st().updateSettings({ runningCap: 3 });
+    await settle();
+
+    // Sign out (clears this browser), then sign in again, as on a new device.
+    stopWatch?.();
+    forgetLocalData();
+    expect(st().tasks).toHaveLength(0);
+    await signIn();
+    expect(task(a.id)?.title).toBe("Essay");
+    expect(st().resourceEntries).toHaveLength(1);
+    expect(st().settings.runningCap).toBe(3);
+  });
+});
+
+describe("the same task changed on two devices", () => {
+  it("finished there, renamed here (before this device saved): both stick", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    st().updateTask(a.id, { title: "Essay final" });
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, state: "done", completedAt: new Date().toISOString(), stateChangedAt: new Date().toISOString() }));
+    await settle();
+
+    expect(task(a.id)).toMatchObject({ title: "Essay final", state: "done" });
+    expect(remoteTask(a.id)).toMatchObject({ title: "Essay final", state: "done" });
+  });
+
+  it("priority changed here, deadline changed there: both stick", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+    const due = new Date(2026, 11, 2, 17).toISOString();
+
+    st().updateTask(a.id, { priority: 1 });
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, deadline: due, updatedAt: new Date().toISOString() }));
+    await settle();
+
+    expect(task(a.id)).toMatchObject({ priority: 1, deadline: due });
+    expect(remoteTask(a.id)).toMatchObject({ priority: 1, deadline: due });
+  });
+
+  it("started here, then finished there a minute later: it ends finished", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    st().setTaskState(a.id, "running");
+    tick(1);
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, state: "done", completedAt: new Date().toISOString(), stateChangedAt: new Date().toISOString() }));
+    await settle();
+
+    expect(task(a.id)?.state).toBe("done");
+    expect(remoteTask(a.id)?.state).toBe("done");
+  });
+
+  it("blockers added on both devices: both kept", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    st().addBlocker(a.id, { kind: "person", label: "Sam" });
+    other.edit<Task>("tasks", a.id, (t) => ({
+      ...t,
+      state: "blocked",
+      blockedBy: [...t.blockedBy, { id: "b-other", kind: "event", label: "Library opens", resolved: false }],
+    }));
+    await settle();
+
+    const labels = (t?: Task) => (t?.blockedBy ?? []).map((b) => (b.kind === "task" ? b.taskId : b.label)).sort();
+    expect(labels(task(a.id))).toEqual(["Library opens", "Sam"]);
+    expect(labels(remoteTask(a.id))).toEqual(["Library opens", "Sam"]);
+  });
+
+  it("a blocker cleared here while the other device renamed the task: the blocker stays cleared", async () => {
+    await signIn();
+    const a = add("Essay");
+    st().addBlocker(a.id, { kind: "person", label: "Sam" });
+    await settle();
+
+    st().removeBlocker(a.id, task(a.id)!.blockedBy[0].id);
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, title: "Essay v2", updatedAt: new Date().toISOString() }));
+    await settle();
+    expect(task(a.id)).toMatchObject({ title: "Essay v2", blockedBy: [] });
+    expect(remoteTask(a.id)).toMatchObject({ title: "Essay v2", blockedBy: [] });
+  });
+
+  it("steps ticked on different devices: all of them stay ticked", async () => {
+    await signIn();
+    const a = add("Move house");
+    st().setSteps(a.id, ["Pack", "Book van", "Clean"], true);
+    await settle();
+    const [pack, van] = task(a.id)!.steps!;
+
+    st().toggleStep(a.id, pack.id);
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, steps: t.steps!.map((x) => (x.id === van.id ? { ...x, done: true } : x)), updatedAt: new Date().toISOString() }));
+    await settle();
+    const ticked = (t?: Task) => (t?.steps ?? []).filter((x) => x.done).map((x) => x.title).sort();
+    expect(ticked(task(a.id))).toEqual(["Book van", "Pack"]);
+    expect(ticked(remoteTask(a.id))).toEqual(["Book van", "Pack"]);
+  });
+
+  it("deleted here, edited there: one answer everywhere, never both live and in History", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    st().deleteTask(a.id);
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, title: "Essay v2", updatedAt: new Date().toISOString() }));
+    await settle();
+
+    const live = !!task(a.id);
+    const archived = st().archive.some((x) => x.task.id === a.id);
+    expect(live && archived).toBe(false);
+    expect(!!remoteTask(a.id)).toBe(live);
+    expect(!!remote("archive", a.id)).toBe(archived);
+  });
+
+  it("changed on both while this device was offline: both changes stick after reconnecting", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    fake.state.offline = true;
+    fake.listeners.clear();
+    st().updateTask(a.id, { priority: 1 });
+    await settle();
+    expect(useAccount.getState().phase).toBe("error");
+    const due = new Date(2026, 11, 2, 17).toISOString();
+    other.quietPut("tasks", a.id, { ...remoteTask(a.id)!, deadline: due, updatedAt: new Date().toISOString() });
+
+    fake.state.offline = false;
+    retrySync();
+    await settle();
+    expect(task(a.id)).toMatchObject({ priority: 1, deadline: due });
+    expect(remoteTask(a.id)).toMatchObject({ priority: 1, deadline: due });
+  });
+});
+
+describe("other things changed on two devices", () => {
+  it("settings: running cap here, medicine day start there: both stick", async () => {
+    await signIn();
+    st().updateSettings({ runningCap: 2 });
+    other.put("meta", "settings", { ...st().settings, runningCap: 1, medDayStartHour: 4 });
+    await settle();
+    expect(st().settings).toMatchObject({ runningCap: 2, medDayStartHour: 4 });
+    expect(remote("meta", "settings")).toMatchObject({ runningCap: 2, medDayStartHour: 4 });
+  });
+
+  it("a dose answered on both devices at once: one answer, the later one, everywhere", async () => {
+    await signIn();
+    const med = st().addMed({ name: "Vitamin D", doses: [{ id: "d1", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    await settle();
+    // Dismissed on the phone half a minute ago; taken here now, before either saw the other.
+    const earlier = new Date(Date.now() - 30_000).toISOString();
+    const taken = st().takeDose(med.id, "d1")!;
+    other.put("medLogs", taken.id, { id: taken.id, medId: med.id, doseId: "d1", day: taken.day, at: earlier, status: "dismissed", savedAt: earlier });
+    await settle();
+    const forDose = st().medLogs.filter((l) => l.medId === med.id && l.doseId === "d1" && l.day === taken.day);
+    expect(forDose).toHaveLength(1);
+    expect(forDose[0].status).toBe("taken");
+    expect(remote<{ status: string }>("medLogs", taken.id)?.status).toBe("taken");
+  });
+
+  it("a dose answered there after this device saved: the newer answer arrives here", async () => {
+    await signIn();
+    const med = st().addMed({ name: "Vitamin D", doses: [{ id: "d1", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    const taken = st().takeDose(med.id, "d1")!;
+    await settle();
+    tick(1);
+    other.edit<object>("medLogs", taken.id, (l) => ({ ...l, status: "dismissed", savedAt: new Date().toISOString() }));
+    await settle();
+    expect(st().medLogs.filter((l) => l.doseId === "d1")).toEqual([expect.objectContaining({ id: taken.id, status: "dismissed" })]);
+  });
+
+  it("activity logged on both devices on the same day: all of it kept", async () => {
+    await signIn();
+    add("Here");
+    await settle();
+    const day = new Date().toISOString().slice(0, 10);
+    const mine = remote<unknown[]>("events", day)!;
+    const theirs = { type: "task_created", at: new Date().toISOString(), stage: "child", taskId: "elsewhere", mode: "daily-life", isInterrupt: false };
+    add("Here again");
+    other.put("events", day, [...mine, theirs]);
+    await settle();
+    const created = st().events.filter((e) => e.type === "task_created");
+    expect(created).toHaveLength(3);
+    expect(remote<unknown[]>("events", day)).toHaveLength(3);
+  });
+});
+
+describe("signing in, out and away", () => {
+  it("first sign-in with tasks here and in the account: keeping this browser's adds them together", async () => {
+    other.quietPut("tasks", "acct", { ...add("x"), id: "acct", title: "From the account" });
+    st().reset();
+    add("From this browser");
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    expect(useAccount.getState().phase).toBe("choose");
+    chooseFirstSync(true);
+    await settle();
+    expect(st().tasks.map((t) => t.title).sort()).toEqual(["From the account", "From this browser"]);
+    expect([...fake.col("tasks").keys()]).toHaveLength(2);
+  });
+
+  it("first sign-in, using the account's data: this browser's tasks are replaced", async () => {
+    other.quietPut("tasks", "acct", { ...add("x"), id: "acct", title: "From the account" });
+    st().reset();
+    add("From this browser");
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    chooseFirstSync(false);
+    await settle();
+    expect(st().tasks.map((t) => t.title)).toEqual(["From the account"]);
+    expect([...fake.col("tasks").values()].map((v) => JSON.parse(v).title)).toEqual(["From the account"]);
+  });
+
+  it("signing out clears this browser but not the account", async () => {
+    await signIn();
+    add("Essay");
+    await settle();
+    stopWatch?.();
+    forgetLocalData();
+    expect(st().tasks).toHaveLength(0);
+    expect(fake.col("tasks").size).toBe(1);
+  });
+
+  it("deleting the account removes everything synced", async () => {
+    await signIn();
+    add("Essay");
+    st().logResource("water");
+    await settle();
+    useAccount.setState({ account: ME });
+    await deleteAccount();
+    expect([...fake.cols.values()].every((c) => c.size === 0)).toBe(true);
+    expect(st().tasks).toHaveLength(0);
+  });
+});

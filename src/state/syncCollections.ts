@@ -1,4 +1,5 @@
 import type { MiosEvent } from "@/core";
+import { fieldMerge, TASK_RULES } from "@/integrations/firebase/merge";
 import type { Merge } from "@/integrations/firebase/reconcile";
 import type { AnalysisEntry } from "./ai";
 import type { MiosData } from "./store";
@@ -17,6 +18,8 @@ export interface Collection<S> {
   apply(state: S, changes: ReadonlyMap<string, string | null>): Partial<S>;
   /** For items changed on two devices at once. Default: the account's copy wins. */
   merge?: Merge;
+  /** Keep each item's last-synced JSON, so `merge` can tell which side changed which field. */
+  keepsBase?: boolean;
 }
 
 /** JSON per object, cached by identity: the store replaces changed objects, so unchanged ones aren't re-serialized. */
@@ -38,8 +41,10 @@ const keyed = <S, T>(
   put: (items: T[]) => Partial<S>,
   idOf: (t: T) => string,
   sort?: (a: T, b: T) => number,
+  merge?: Merge,
 ): Collection<S> => ({
   name,
+  ...(merge ? { merge, keepsBase: true } : {}),
   read: (s) => new Map(get(s).map((t) => [idOf(t), json(t)])),
   apply: (s, changes) => {
     const out: T[] = [];
@@ -65,7 +70,8 @@ const singles = <S, K extends keyof S & string>(name: string, keys: readonly K[]
     for (const [k, v] of changes) if (v !== null && keys.includes(k as K)) out[k as K] = JSON.parse(v) as S[K];
     return out;
   },
-  merge: (l, r, id) => (merges[id as K] ?? ((_l: string, rr: string) => rr))(l, r, id),
+  merge: (l, r, id, base) => (merges[id as K] ?? ((_l: string, rr: string) => rr))(l, r, id, base),
+  keepsBase: true,
 });
 
 /** Records where every key only ever gets added (rewards shown, check-in answers): keep both sides' keys. */
@@ -103,13 +109,14 @@ const events: Collection<MiosData> = {
 };
 
 export const MIOS_COLLECTIONS: readonly Collection<MiosData>[] = [
-  keyed("tasks", (s) => s.tasks, (tasks) => ({ tasks }), (t) => t.id),
+  // Changed on two devices at once: settled field by field (see merge.ts).
+  keyed("tasks", (s) => s.tasks, (tasks) => ({ tasks }), (t) => t.id, undefined, fieldMerge(TASK_RULES)),
   events,
   keyed("archive", (s) => s.archive, (archive) => ({ archive }), (a) => a.task.id),
-  keyed("repeats", (s) => s.repeats, (repeats) => ({ repeats }), (r) => r.id),
-  keyed("resources", (s) => s.resourceEntries, (resourceEntries) => ({ resourceEntries }), (r) => r.id, byAt),
+  keyed("repeats", (s) => s.repeats, (repeats) => ({ repeats }), (r) => r.id, undefined, fieldMerge()),
+  keyed("resources", (s) => s.resourceEntries, (resourceEntries) => ({ resourceEntries }), (r) => r.id, byAt, fieldMerge()),
   keyed("wraps", (s) => s.wraps, (wraps) => ({ wraps }), (w) => w.key),
-  keyed("calendarSources", (s) => s.calendarSources, (calendarSources) => ({ calendarSources }), (c) => c.id),
+  keyed("calendarSources", (s) => s.calendarSources, (calendarSources) => ({ calendarSources }), (c) => c.id, undefined, fieldMerge()),
   keyed(
     "calendarEvents",
     (s) => s.calendarEvents,
@@ -117,12 +124,20 @@ export const MIOS_COLLECTIONS: readonly Collection<MiosData>[] = [
     (e) => e.key,
     (a, b) => a.start.localeCompare(b.start),
   ),
-  keyed("meds", (s) => s.meds, (meds) => ({ meds }), (m) => m.id),
-  keyed("medLogs", (s) => s.medLogs, (medLogs) => ({ medLogs }), (l) => l.id, (a, b) => a.at.localeCompare(b.at)),
+  keyed("meds", (s) => s.meds, (meds) => ({ meds }), (m) => m.id, undefined, fieldMerge()),
+  // One log per dose per day (a shared id): the later answer wins.
+  keyed(
+    "medLogs",
+    (s) => s.medLogs,
+    (medLogs) => ({ medLogs }),
+    (l) => l.id,
+    (a, b) => a.at.localeCompare(b.at),
+    fieldMerge({ stamp: (l) => (l.savedAt ?? l.at) as string | undefined }),
+  ),
   singles<MiosData, "settings" | "startedAt" | "tolerances" | "celebrated" | "calendarDecisions" | "google">(
     "meta",
     ["settings", "startedAt", "tolerances", "celebrated", "calendarDecisions", "google"],
-    { celebrated: unionKeys, calendarDecisions: unionKeys, tolerances: unionKeys },
+    { settings: fieldMerge(), celebrated: unionKeys, calendarDecisions: unionKeys, tolerances: unionKeys },
   ),
 ];
 

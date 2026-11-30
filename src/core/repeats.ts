@@ -122,6 +122,27 @@ export const occurrenceOn = (series: RepeatSeries, day: string): Occurrence => {
  */
 export const occurrenceTaskId = (seriesId: string, day: string): string => `repeat-${seriesId}-${day}`;
 
+/** A 53-bit string hash (cyrb53), as hex. Same input, same output, on every device. */
+const hash53 = (s: string, seed: number): string => {
+  let h1 = 0xdeadbeef ^ seed;
+  let h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
+};
+
+/**
+ * The id of the task an "always add" calendar item makes for one occurrence,
+ * shared by every tab and device like a repeat's day. A hash of the item's key,
+ * since keys carry characters Google event ids can't hold.
+ */
+export const calendarTaskId = (eventKey: string): string => `calendar-${hash53(eventKey, 1)}${hash53(eventKey, 2)}`;
+
 /**
  * Occurrences due today that don't have their task yet. Missed days are not
  * caught up. `archived`: tasks deleted or replaced, so a deleted day stays deleted.
@@ -197,24 +218,32 @@ export const keepReason = (t: Task, now: number): KeepReason | undefined => {
   return undefined;
 };
 
+/** One task per occurrence: a MiOS repeat's day, or one occurrence of a calendar item. */
+const occurrenceOf = (t: Task): { key: string; sharedId: string } | undefined =>
+  t.repeat
+    ? { key: `repeat|${t.repeat.seriesId}|${t.repeat.day}`, sharedId: occurrenceTaskId(t.repeat.seriesId, t.repeat.day) }
+    : t.source?.kind === "calendar" && t.source.eventKey
+      ? { key: `calendar|${t.source.eventKey}`, sharedId: calendarTaskId(t.source.eventKey) }
+      : undefined;
+
 /**
- * Extra copies of the same day of a MiOS repeat (made by a tab or device
- * still on the old random ids), mapped to the copy that stays. The copy kept
- * is one that's been worked on, else the one with the shared id (so every
- * device keeps the same one), else the first made; only untouched extras go.
+ * Extra copies of one occurrence (a repeat's day, or a calendar item's
+ * occurrence) made by a tab or device still on the old random ids, mapped to
+ * the copy that stays. The copy kept is one that's been worked on, else the
+ * one with the shared id (so every device keeps the same one), else the first
+ * made; only untouched extras go.
  */
 export const duplicateOccurrences = (tasks: readonly Task[]): Map<string, string> => {
   const groups = new Map<string, Task[]>();
   for (const t of tasks) {
-    if (!t.repeat) continue;
-    const key = `${t.repeat.seriesId}|${t.repeat.day}`;
-    groups.set(key, [...(groups.get(key) ?? []), t]);
+    const o = occurrenceOf(t);
+    if (o) groups.set(o.key, [...(groups.get(o.key) ?? []), t]);
   }
   const untouched = (t: Task) => t.state === "ready" && !t.oneOff && t.stateChangedAt === t.createdAt;
   const out = new Map<string, string>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    const shared = (t: Task) => (t.id === occurrenceTaskId(t.repeat!.seriesId, t.repeat!.day) ? 0 : 1);
+    const shared = (t: Task) => (t.id === occurrenceOf(t)!.sharedId ? 0 : 1);
     const sorted = [...group].sort((a, b) => shared(a) - shared(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     const keep = sorted.find((t) => !untouched(t)) ?? sorted[0];
     for (const t of sorted) if (t !== keep && untouched(t)) out.set(t.id, keep.id);

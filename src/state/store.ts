@@ -9,6 +9,7 @@ import {
   autoTasksToday,
   decisionKey,
   dueOccurrences,
+  calendarTaskId,
   duplicateOccurrences,
   makeSeries,
   occurrenceTaskId,
@@ -64,6 +65,7 @@ import {
   type DailyMed,
   type MedLog,
   medDayOf,
+  doseLogId,
   minutesLate,
   cleanSteps,
   reviewAnswered,
@@ -302,6 +304,18 @@ export type MiosStore = Data & Actions;
 const now = (): ISODateTime => new Date().toISOString();
 const uid = (): string => crypto.randomUUID();
 
+const localEventListeners = new Set<(events: MiosEvent[]) => void>();
+
+/**
+ * Activity logged in this tab, as it happens. Unlike watching the event log,
+ * this never fires for activity that arrives from another tab or device, so
+ * work done once (like a background AI review) happens once.
+ */
+export const onLocalEvents = (fn: (events: MiosEvent[]) => void): (() => void) => {
+  localEventListeners.add(fn);
+  return () => localEventListeners.delete(fn);
+};
+
 /** A logged time can't be in the future: effects that haven't happened yet would show on the charts. */
 const notLater = (at?: ISODateTime): ISODateTime => {
   const t = at ? Date.parse(at) : NaN;
@@ -344,8 +358,11 @@ export const useMios = create<MiosStore>()(
   persist(
     (set, get) => {
       const stamp = (e: MiosEventInput): MiosEvent => ({ ...e, at: now(), stage: get().settings.stage }) as MiosEvent;
-      const pushEvents = (...events: MiosEventInput[]) =>
-        set((s) => ({ events: [...s.events, ...events.map(stamp)] }));
+      const pushEvents = (...events: MiosEventInput[]) => {
+        const stamped = events.map(stamp);
+        set((s) => ({ events: [...s.events, ...stamped] }));
+        localEventListeners.forEach((fn) => fn(stamped));
+      };
 
       const replaceTask = (id: string, fn: (t: Task) => Task) =>
         set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? fn(t) : t)) }));
@@ -372,6 +389,7 @@ export const useMios = create<MiosStore>()(
         details?: CalendarTaskDetails,
         priority: Priority = 3,
         timing?: RepeatTiming,
+        id?: string,
       ): Task => {
         const input = details
           ? {
@@ -388,7 +406,7 @@ export const useMios = create<MiosStore>()(
           priority: details?.priority ?? priority,
           protectedOverride: inProtected || undefined,
           source: { kind: "calendar", eventKey: e.key, uid: e.uid, ...(e.recurring ? { recurring: true } : {}) },
-        });
+        }, { id });
       };
 
       /**
@@ -870,13 +888,15 @@ export const useMios = create<MiosStore>()(
           // A preset medicine also moves the charts, like logging it in Resources.
           const entry = med.presetId ? get().logResource(med.presetId, { at: takenAt }) : undefined;
           const log: MedLog = {
-            id: uid(),
+            // An extra or as-needed dose can happen many times a day; a scheduled one has one answer.
+            id: dose ? doseLogId(medId, dose.id, day) : uid(),
             medId,
             ...(dose ? { doseId: dose.id } : {}),
             day,
             at: takenAt,
             status: "taken",
             ...(entry ? { entryId: entry.id } : {}),
+            savedAt: now(),
           };
           set((s) => ({ medLogs: [...s.medLogs.filter((l) => !(dose && l.medId === medId && l.doseId === dose.id && l.day === day)), log] }));
           const late = dose ? minutesLate(dose.trigger, day, Date.parse(takenAt), get().resourceEntries, startHour) : null;
@@ -886,7 +906,7 @@ export const useMios = create<MiosStore>()(
 
         dismissDose(medId, doseId) {
           const day = medDayOf(Date.now(), get().settings.medDayStartHour ?? 0);
-          const log: MedLog = { id: uid(), medId, doseId, day, at: now(), status: "dismissed" };
+          const log: MedLog = { id: doseLogId(medId, doseId, day), medId, doseId, day, at: now(), status: "dismissed", savedAt: now() };
           set((s) => ({ medLogs: [...s.medLogs.filter((l) => !(l.medId === medId && l.doseId === doseId && l.day === day)), log] }));
           pushEvents({ type: "med_dismissed" });
         },
@@ -1076,7 +1096,8 @@ export const useMios = create<MiosStore>()(
           for (const e of due) {
             if (get().tasks.some((t) => t.source?.eventKey === e.key)) continue;
             const series = get().calendarDecisions[decisionKey.series(e)];
-            const task = createFromEvent(e, series?.mode ?? "daily-life", undefined, series?.priority, series?.timing);
+            // Shared id: two tabs or devices adding today's occurrence make one task, not two.
+            const task = createFromEvent(e, series?.mode ?? "daily-life", undefined, series?.priority, series?.timing, calendarTaskId(e.key));
             decisions[decisionKey.once(e)] = { choice: "task", taskId: task.id, at };
             made.push(task);
           }

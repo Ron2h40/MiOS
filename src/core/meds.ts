@@ -53,7 +53,15 @@ export interface MedLog {
   status: "taken" | "dismissed";
   /** For a preset medicine: the resource entry logged with it, removed with it. */
   entryId?: string;
+  /** When this answer was given (`at` can be earlier, for "taken earlier"). The later answer wins in sync. */
+  savedAt?: ISODateTime;
 }
+
+/**
+ * The id of a scheduled dose's answer: one per medicine, dose and day, the
+ * same on every device, so answering on two devices leaves one answer.
+ */
+export const doseLogId = (medId: string, doseId: string, day: string): string => `dose-${medId}-${doseId}-${day}`;
 
 // ---------------------------------------------------------------------------
 // Days and times

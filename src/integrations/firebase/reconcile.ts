@@ -20,8 +20,11 @@ export const hashOf = (text: string): string => {
   return `${(h >>> 0).toString(36)}.${text.length.toString(36)}`;
 };
 
-/** How to settle an item changed on both sides. Returns the JSON to keep. */
-export type Merge = (local: string, remote: string, id: string) => string;
+/**
+ * How to settle an item changed on both sides. Returns the JSON to keep.
+ * `base` is the item as it was at the last sync, when known.
+ */
+export type Merge = (local: string, remote: string, id: string, base?: string) => string;
 
 /** Default: the account's copy wins, since another device saved it. */
 export const remoteWins: Merge = (_local, remote) => remote;
@@ -35,7 +38,8 @@ export interface Plan {
   base: Map<string, string>;
 }
 
-export const reconcile = (local: Items, remote: Items, base: Base, merge: Merge = remoteWins): Plan => {
+/** `baseText`: the last-synced JSON of items, where kept, for merging field by field. */
+export const reconcile = (local: Items, remote: Items, base: Base, merge: Merge = remoteWins, baseText?: Items): Plan => {
   const toLocal = new Map<string, string | null>();
   const toRemote = new Map<string, string | null>();
   const next = new Map<string, string>();
@@ -66,7 +70,8 @@ export const reconcile = (local: Items, remote: Items, base: Base, merge: Merge 
     } else if (hr === b) {
       keep = l; // only this browser changed
     } else {
-      keep = merge(l, r, id);
+      const bt = baseText?.get(id);
+      keep = merge(l, r, id, bt !== undefined && hashOf(bt) === b ? bt : undefined);
     }
 
     if (keep === undefined) continue;
