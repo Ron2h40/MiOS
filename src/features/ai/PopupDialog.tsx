@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { isAnswered, shuffled, type PopupAnswer } from "@/ai/popup";
 import { AI_FEATURES, type AiFeature, type PopupQuestion } from "@/ai/types";
 import { useAi } from "@/state/ai";
+import { usePhone } from "@/features/phone/usePhone";
 import { useMios } from "@/state/store";
 import { Button, Dialog } from "@/ui/primitives";
 import s from "./ai.module.css";
@@ -24,13 +25,15 @@ export function PopupDialog({
 }) {
   const takePopup = useAi((st) => st.takePopup);
   const logPopup = useMios((st) => st.logPopup);
+  // Typing is slow on a phone: there, only pick-one and put-in-order questions.
+  const tapOnly = usePhone();
   const [question, setQuestion] = useState<PopupQuestion | null | "loading">("loading");
   const [answer, setAnswer] = useState<PopupAnswer | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     let live = true;
-    void takePopup(feature).then((q) => {
+    void takePopup(feature, tapOnly).then((q) => {
       if (!live) return;
       setQuestion(q);
       if (q) setAnswer(q.format === "order" ? { format: "order", value: shuffled(q.options ?? []) } : { format: q.format, value: "" });
@@ -38,7 +41,7 @@ export function PopupDialog({
     return () => {
       live = false;
     };
-  }, [feature, takePopup]);
+  }, [feature, takePopup, tapOnly]);
 
   const label = AI_FEATURES[feature].label;
   const ready = answer !== null && isAnswered(answer);

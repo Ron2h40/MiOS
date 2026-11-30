@@ -1852,6 +1852,12 @@ a.menuRow {
   gap: 12px;
 }
 
+/* Room for "09:50 PM" and the clock icon. */
+.aiWindow input[type="time"] {
+  width: auto;
+  min-width: 124px;
+}
+
 /* ---------- Me ---------- */
 
 .cardLink {

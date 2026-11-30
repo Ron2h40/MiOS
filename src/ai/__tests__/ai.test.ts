@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MiosEvent, Task } from "@/core";
 import { describeEvent, isB8Trigger, plainNames } from "../backgroundLog";
 import { mockResult } from "../mock";
-import { avoidList, isAnswered, pickFormats, POPUP_HISTORY_LIMIT, rememberQuestion, shuffled } from "../popup";
+import { avoidList, isAnswered, isTapFormat, pickFormats, POPUP_HISTORY_LIMIT, rememberQuestion, shuffled, TAP_FORMATS } from "../popup";
 import { buildPrompt } from "../prompts";
 import type { AiCall, AiTask } from "../types";
 import { parseEstimate, parseInterrupt, parsePopup, parsePriority, parseSchedule } from "../validate";
@@ -31,6 +31,16 @@ describe("pop-up question history", () => {
     const seq = [0, 0.3, 0.6, 0.9];
     let i = 0;
     expect(pickFormats(4, () => seq[i++])).toEqual(["choice", "text", "order", "number"]);
+  });
+
+  it("picks only tap formats for the phone", () => {
+    const seq = [0, 0.3, 0.6, 0.9];
+    let i = 0;
+    const formats = pickFormats(4, () => seq[i++], TAP_FORMATS);
+    expect(formats).toEqual(["choice", "choice", "order", "order"]);
+    expect(formats.every(isTapFormat)).toBe(true);
+    expect(isTapFormat("text")).toBe(false);
+    expect(isTapFormat("number")).toBe(false);
   });
 
   it("shuffles order items so the suggested order isn't given away", () => {

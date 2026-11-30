@@ -22,9 +22,17 @@ export const rememberQuestion = (history: readonly string[], prompt: string, lim
   return next.length >= limit ? [] : next;
 };
 
+/** Formats answered by tapping alone (the phone never asks you to type). */
+export const TAP_FORMATS: readonly PopupFormat[] = ["choice", "order"];
+
+export const isTapFormat = (format: PopupFormat): boolean => TAP_FORMATS.includes(format);
+
 /** Random answer formats for the next batch, so pop-ups don't feel the same. */
-export const pickFormats = (count: number, random: () => number = Math.random): PopupFormat[] =>
-  Array.from({ length: count }, () => POPUP_FORMATS[Math.floor(random() * POPUP_FORMATS.length)]);
+export const pickFormats = (
+  count: number,
+  random: () => number = Math.random,
+  from: readonly PopupFormat[] = POPUP_FORMATS,
+): PopupFormat[] => Array.from({ length: count }, () => from[Math.floor(random() * from.length)]);
 
 /**
  * Shuffle a copy (Fisher–Yates). Models tend to list "put in order" items

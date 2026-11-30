@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { hasActiveBlockers, type Task } from "@/core";
 import { B8_LOG_LIMIT, plainNames } from "@/ai/backgroundLog";
-import { avoidList, emptyByFeature, pickFormats, POPUP_STOCK_TARGET, rememberQuestion } from "@/ai/popup";
+import { avoidList, emptyByFeature, isTapFormat, pickFormats, POPUP_STOCK_TARGET, rememberQuestion, TAP_FORMATS } from "@/ai/popup";
 import type {
   AiFeature,
   AiKind,
@@ -45,8 +45,9 @@ interface AiState {
   demoReason?: DemoReason;
 
   recordAnalysis(result: AnalyzeResult, triggers: string[]): void;
-  takePopup(feature: AiFeature): Promise<PopupQuestion | null>;
-  refillPopups(feature: AiFeature): Promise<void>;
+  /** `tapOnly`: only questions answered by tapping (the phone). */
+  takePopup(feature: AiFeature, tapOnly?: boolean): Promise<PopupQuestion | null>;
+  refillPopups(feature: AiFeature, tapOnly?: boolean): Promise<void>;
   reset(): void;
 }
 
@@ -71,7 +72,7 @@ export const toAiTask = (t: Task, byId: ReadonlyMap<string, Task>): AiTask => ({
   blocked: hasActiveBlockers(t, byId),
 });
 
-const refilling = new Set<AiFeature>();
+const refilling = new Map<AiFeature, Promise<void>>();
 
 /** Call the AI route with the shared context (stage, local time, learned notes). */
 export async function callAi<K extends AiKind>(kind: K, payload: AiRequestMap[K]): Promise<AiResponse<K>> {
@@ -113,34 +114,44 @@ export const useAi = create<AiState>()(
         set((s) => ({ log: [entry, ...s.log].slice(0, B8_LOG_LIMIT) }));
       },
 
-      async takePopup(feature) {
-        if (!get().popupStock[feature].length) await get().refillPopups(feature);
-        const [q, ...rest] = get().popupStock[feature];
+      async takePopup(feature, tapOnly = false) {
+        const fits = (q: PopupQuestion) => !tapOnly || isTapFormat(q.format);
+        // A refill may already be on its way (or bring only typed questions): wait, then ask once more.
+        for (let tries = 0; tries < 2 && !get().popupStock[feature].some(fits); tries++) await get().refillPopups(feature, tapOnly);
+        const stock = get().popupStock[feature];
+        const q = stock.find(fits);
         if (!q) return null;
+        // Questions that need typing stay in stock for the computer.
+        const rest = stock.filter((x) => x !== q);
         set((s) => ({
           popupStock: { ...s.popupStock, [feature]: rest },
           popupHistory: { ...s.popupHistory, [feature]: rememberQuestion(s.popupHistory[feature], q.prompt) },
         }));
         // Top the stock back up in the background so the next pop-up is instant.
-        if (rest.length < 2) void get().refillPopups(feature);
+        if (rest.filter(fits).length < 2) void get().refillPopups(feature, tapOnly);
         return q;
       },
 
-      async refillPopups(feature) {
-        if (refilling.has(feature)) return;
-        refilling.add(feature);
-        try {
+      async refillPopups(feature, tapOnly = false) {
+        const running = refilling.get(feature);
+        if (running) return running;
+        const job = (async () => {
           const { popupHistory, popupStock } = get();
-          const need = Math.max(0, POPUP_STOCK_TARGET - popupStock[feature].length);
+          const have = popupStock[feature].filter((q) => !tapOnly || isTapFormat(q.format)).length;
+          const need = Math.max(0, POPUP_STOCK_TARGET - have);
           if (!need) return;
           const r = await callAi("popup", {
             feature,
-            formats: pickFormats(need),
+            formats: pickFormats(need, Math.random, tapOnly ? TAP_FORMATS : undefined),
             avoid: avoidList(popupHistory[feature], popupStock[feature]),
           });
           if (!r.ok) return;
           const fresh: PopupQuestion[] = r.result.questions.map((q) => ({ ...q, id: crypto.randomUUID(), feature }));
           set((s) => ({ popupStock: { ...s.popupStock, [feature]: [...s.popupStock[feature], ...fresh] } }));
+        })();
+        refilling.set(feature, job);
+        try {
+          await job;
         } finally {
           refilling.delete(feature);
         }
