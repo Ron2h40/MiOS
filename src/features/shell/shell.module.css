@@ -4,6 +4,13 @@
   flex-direction: column;
 }
 
+/* Same width as the phone layout: don't flash the desktop before it takes over. */
+@media (max-width: 767px) {
+  .frame:not([data-ready]) {
+    visibility: hidden;
+  }
+}
+
 .header {
   position: sticky;
   top: 0;

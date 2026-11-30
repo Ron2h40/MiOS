@@ -35,8 +35,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const phone = usePhone();
   if (phone) return <PhoneShell>{children}</PhoneShell>;
 
+  // Phones get the phone layout once the page has loaded; until then the desktop frame stays hidden on them.
   return (
-    <div className={s.frame}>
+    <div className={s.frame} data-ready={hydrated || undefined}>
       <header className={s.header}>
         <div className={s.headerInner}>
           <Link href="/m/general" className={s.brand} aria-label="MiOS home">
