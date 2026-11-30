@@ -334,4 +334,20 @@ describe("one task per day, across tabs and devices", () => {
     const day2 = byTitle("Plan the day");
     expect(day2.every((t) => t.repeat!.day === day2[0].repeat!.day && t.repeat!.day !== day1[0].repeat!.day)).toBe(true);
   });
+
+  it("a copy that arrives later through sync is dropped straight away, keeping the shared-id one", () => {
+    daily("Plan the day", iso(0, 7));
+    clock(1, 0, 0);
+    // An old-code tab made the day first, with a random id; it arrives through sync later.
+    const series = st().repeats[0];
+    openAt(1, 0, 2);
+    const mine = byTitle("Plan the day")[0];
+    expect(mine.id).toBe(`repeat-${series.id}-${mine.repeat!.day}`);
+    const old: Task = { ...mine, id: "old-random-id", createdAt: iso(1, 0, 0), updatedAt: iso(1, 0, 0), stateChangedAt: iso(1, 0, 0) };
+    useMios.setState((s) => ({ tasks: [...s.tasks, old] }));
+
+    // What the app runs whenever tasks change: no need to wait for the next open.
+    st().dropDuplicateDays();
+    expect(byTitle("Plan the day").map((t) => t.id)).toEqual([mine.id]);
+  });
 });

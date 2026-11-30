@@ -198,10 +198,10 @@ export const keepReason = (t: Task, now: number): KeepReason | undefined => {
 };
 
 /**
- * Extra copies of the same day of a MiOS repeat (two tabs or devices made it
- * at once, before day tasks had a shared id), mapped to the copy that stays.
- * The copy kept is one that's been worked on, else the first made; only
- * untouched extras go.
+ * Extra copies of the same day of a MiOS repeat (made by a tab or device
+ * still on the old random ids), mapped to the copy that stays. The copy kept
+ * is one that's been worked on, else the one with the shared id (so every
+ * device keeps the same one), else the first made; only untouched extras go.
  */
 export const duplicateOccurrences = (tasks: readonly Task[]): Map<string, string> => {
   const groups = new Map<string, Task[]>();
@@ -214,7 +214,8 @@ export const duplicateOccurrences = (tasks: readonly Task[]): Map<string, string
   const out = new Map<string, string>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    const sorted = [...group].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const shared = (t: Task) => (t.id === occurrenceTaskId(t.repeat!.seriesId, t.repeat!.day) ? 0 : 1);
+    const sorted = [...group].sort((a, b) => shared(a) - shared(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     const keep = sorted.find((t) => !untouched(t)) ?? sorted[0];
     for (const t of sorted) if (t !== keep && untouched(t)) out.set(t.id, keep.id);
   }

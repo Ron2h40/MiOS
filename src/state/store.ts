@@ -268,6 +268,8 @@ interface Actions {
   forgetCalendarDecision(key: string): void;
   /** Once a day: make today's tasks for repeats (calendar and MiOS), prune old calendar items. */
   runDaily(): number;
+  /** Remove extra copies of one repeat day (see `duplicateOccurrences`). Runs on open and whenever tasks change. */
+  dropDuplicateDays(): void;
   /** Add a task that repeats. The task is the first occurrence. */
   addRepeatingTask(input: NewTaskInput, pattern: RepeatPattern, until?: string): Task;
   /** End a series. Tasks already made stay. */
@@ -1057,6 +1059,10 @@ export const useMios = create<MiosStore>()(
           set((s) => ({ archive: s.archive.filter((a) => a.task.id !== id) }));
         },
 
+        dropDuplicateDays() {
+          dropDuplicates();
+        },
+
         runDaily() {
           const nowMs = Date.now();
           // Calendars saved before colours existed get one here.
@@ -1077,7 +1083,7 @@ export const useMios = create<MiosStore>()(
           if (due.length) set((s) => ({ calendarDecisions: { ...s.calendarDecisions, ...decisions } }));
 
           // Two copies of one day (made at once in two tabs or on two devices): keep one.
-          dropDuplicates();
+          get().dropDuplicateDays();
 
           // Repeating tasks made in MiOS: today's occurrence, once (a deleted one stays deleted).
           const archived = get().archive.map((a) => a.task);

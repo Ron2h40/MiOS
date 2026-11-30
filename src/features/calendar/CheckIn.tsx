@@ -283,16 +283,21 @@ function CheckInWindow({ onClose }: { onClose: () => void }) {
 
 /**
  * Once a day (and on first load): prune old calendar items and make today's
- * tasks for repeating items the user always adds.
+ * tasks for repeating items the user always adds. Whenever tasks change, drop
+ * extra copies of one repeat day.
  */
 export function CalendarRuntime() {
   const now = useNow(60_000);
   const day = dayKey(Date.parse(now));
   const run = useMios((st) => st.runDaily);
+  const tasks = useMios((st) => st.tasks);
+  const dropDuplicateDays = useMios((st) => st.dropDuplicateDays);
   const toast = useToast((t) => t.show);
   useEffect(() => {
     const n = run();
     if (n) toast(`Added ${n} repeating ${n === 1 ? "task" : "tasks"} to today.`);
   }, [day, run, toast]);
+  // A copy can also arrive later through sync, from a tab or device still on the old code.
+  useEffect(() => dropDuplicateDays(), [tasks, dropDuplicateDays]);
   return null;
 }
