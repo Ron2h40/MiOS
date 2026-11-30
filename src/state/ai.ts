@@ -17,6 +17,7 @@ import type {
 import { firebaseConfigured } from "@/integrations/firebase/client";
 import { idToken } from "@/integrations/firebase/auth";
 import type { DemoReason } from "@/ai/types";
+import { followOtherTabs } from "./otherTabs";
 import { useMios } from "./store";
 
 /**
@@ -169,3 +170,5 @@ export const useAi = create<AiState>()(
     },
   ),
 );
+
+followOtherTabs("mios:ai:v1", () => useAi.persist.rehydrate());

@@ -116,10 +116,24 @@ export const occurrenceOn = (series: RepeatSeries, day: string): Occurrence => {
   };
 };
 
-/** Occurrences due today that don't have their task yet. Missed days are not caught up. */
-export const dueOccurrences = (series: readonly RepeatSeries[], tasks: readonly Task[], now: number): Occurrence[] => {
+/**
+ * The id of one day's task. Every tab and device makes the same id for the
+ * same day, so when two make it at once, sync keeps one task instead of two.
+ */
+export const occurrenceTaskId = (seriesId: string, day: string): string => `repeat-${seriesId}-${day}`;
+
+/**
+ * Occurrences due today that don't have their task yet. Missed days are not
+ * caught up. `archived`: tasks deleted or replaced, so a deleted day stays deleted.
+ */
+export const dueOccurrences = (
+  series: readonly RepeatSeries[],
+  tasks: readonly Task[],
+  now: number,
+  archived: readonly Task[] = [],
+): Occurrence[] => {
   const today = keyOf(new Date(now));
-  const made = new Set(tasks.filter((t) => t.repeat).map((t) => `${t.repeat!.seriesId}|${t.repeat!.day}`));
+  const made = new Set([...tasks, ...archived].filter((t) => t.repeat).map((t) => `${t.repeat!.seriesId}|${t.repeat!.day}`));
   return series.filter((s) => occursOn(s, today) && !made.has(`${s.id}|${today}`)).map((s) => occurrenceOn(s, today));
 };
 
@@ -181,6 +195,30 @@ export const keepReason = (t: Task, now: number): KeepReason | undefined => {
   if (t.stateChangedAt !== t.createdAt) return "worked-on";
   if (t.deadline && Date.parse(t.deadline) > now) return "not-due-yet";
   return undefined;
+};
+
+/**
+ * Extra copies of the same day of a MiOS repeat (two tabs or devices made it
+ * at once, before day tasks had a shared id), mapped to the copy that stays.
+ * The copy kept is one that's been worked on, else the first made; only
+ * untouched extras go.
+ */
+export const duplicateOccurrences = (tasks: readonly Task[]): Map<string, string> => {
+  const groups = new Map<string, Task[]>();
+  for (const t of tasks) {
+    if (!t.repeat) continue;
+    const key = `${t.repeat.seriesId}|${t.repeat.day}`;
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  const untouched = (t: Task) => t.state === "ready" && !t.oneOff && t.stateChangedAt === t.createdAt;
+  const out = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const sorted = [...group].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const keep = sorted.find((t) => !untouched(t)) ?? sorted[0];
+    for (const t of sorted) if (t !== keep && untouched(t)) out.set(t.id, keep.id);
+  }
+  return out;
 };
 
 /** Earlier days of the same series that a newly arrived occurrence replaces. */

@@ -246,3 +246,92 @@ describe("edited days", () => {
     expect(st().events.some((e) => e.type === "task_completed")).toBe(false);
   });
 });
+
+describe("one task per day, across tabs and devices", () => {
+  it("gives each day's task an id shared by every tab and device, the first day included", () => {
+    const d0 = daily("Plan the day", iso(0, 7));
+    expect(d0.id).toBe(`repeat-${d0.repeat!.seriesId}-${d0.repeat!.day}`);
+    openAt(1, 8);
+    const d1 = byTitle("Plan the day").find((t) => t.id !== d0.id)!;
+    expect(d1.id).toBe(`repeat-${d0.repeat!.seriesId}-${d1.repeat!.day}`);
+    // Opening again (or in a second tab) doesn't make another.
+    openAt(1, 9);
+    expect(byTitle("Plan the day")).toHaveLength(1);
+  });
+
+  it("two copies of one day (made at once before ids were shared): the untouched extra is removed, not archived", () => {
+    const d0 = daily("Plan the day", iso(0, 7));
+    openAt(1, 8);
+    const mine = byTitle("Plan the day")[0];
+    // The same day, made by another tab with its own id and brought in by sync.
+    const other: Task = { ...mine, id: "from-other-tab", createdAt: iso(1, 8, 1), updatedAt: iso(1, 8, 1), stateChangedAt: iso(1, 8, 1) };
+    useMios.setState((s) => ({ tasks: [...s.tasks, other] }));
+    expect(byTitle("Plan the day")).toHaveLength(2);
+
+    // Something waiting on the extra copy.
+    const after = st().addTask({ title: "After planning", mode: "daily-life", priority: 3 });
+    useMios.setState((s) => ({
+      tasks: s.tasks.map((t) => (t.id === after.id ? { ...t, state: "blocked" as const, blockedBy: [{ id: "b1", kind: "task" as const, taskId: "from-other-tab" }] } : t)),
+    }));
+
+    openAt(1, 10);
+    expect(byTitle("Plan the day").map((t) => t.id)).toEqual([mine.id]);
+    // Only yesterday's real day is in History; the extra copy leaves no trace.
+    expect(replaced()).toEqual([d0.id]);
+    expect(st().archive.map((a) => a.task.id)).toEqual([d0.id]);
+    // What waited on the extra now waits on the kept copy.
+    expect(find(after.id)?.blockedBy).toEqual([{ id: "b1", kind: "task", taskId: mine.id }]);
+  });
+
+  it("keeps the copy that was worked on, even if it was made second", () => {
+    daily("Plan the day", iso(0, 7));
+    openAt(1, 8);
+    const mine = byTitle("Plan the day")[0];
+    const other: Task = { ...mine, id: "worked-on", createdAt: iso(1, 8, 1), updatedAt: iso(1, 8, 1), stateChangedAt: iso(1, 8, 1) };
+    useMios.setState((s) => ({ tasks: [...s.tasks, other] }));
+    clock(1, 9);
+    st().setTaskState("worked-on", "running");
+
+    openAt(1, 10);
+    expect(byTitle("Plan the day").map((t) => t.id)).toEqual(["worked-on"]);
+  });
+
+  it("a deleted day stays deleted when MiOS opens again", () => {
+    daily("Plan the day", iso(0, 7));
+    openAt(1, 8);
+    st().deleteTask(byTitle("Plan the day")[0].id);
+    openAt(1, 12);
+    expect(byTitle("Plan the day")).toHaveLength(0);
+    // The next day still comes.
+    openAt(2, 8);
+    expect(byTitle("Plan the day")).toHaveLength(1);
+  });
+
+  it("two identical repeats made separately are two series: each gets its own task every day", () => {
+    const a = daily("Plan the day", iso(0, 7));
+    const b = daily("Plan the day", iso(0, 7));
+    expect(a.repeat!.seriesId).not.toBe(b.repeat!.seriesId);
+    expect(a.id).not.toBe(b.id);
+
+    // Two tabs start from the same saved data and each make the next day on its own.
+    const saved = structuredClone({ tasks: st().tasks, archive: st().archive, events: st().events });
+    openAt(1, 8);
+    const tabOne = byTitle("Plan the day").map((t) => t.id).sort();
+    useMios.setState(structuredClone(saved));
+    openAt(1, 8);
+    const tabTwo = byTitle("Plan the day").map((t) => t.id).sort();
+    // Same ids from both, so sync sees one task per series, not two.
+    expect(tabTwo).toEqual(tabOne);
+
+    const day1 = byTitle("Plan the day");
+    expect(day1).toHaveLength(2);
+    expect(new Set(day1.map((t) => t.repeat!.seriesId))).toEqual(new Set([a.repeat!.seriesId, b.repeat!.seriesId]));
+
+    // Each series replaces only its own earlier day, and neither copy is taken for the other's duplicate.
+    expect(replaced().sort()).toEqual([a.id, b.id].sort());
+    openAt(2, 8);
+    expect(byTitle("Plan the day")).toHaveLength(2);
+    const day2 = byTitle("Plan the day");
+    expect(day2.every((t) => t.repeat!.day === day2[0].repeat!.day && t.repeat!.day !== day1[0].repeat!.day)).toBe(true);
+  });
+});

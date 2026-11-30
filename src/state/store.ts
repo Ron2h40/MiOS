@@ -3,12 +3,15 @@
 import { create } from "zustand";
 import type { GoogleLink } from "@/integrations/google/mapping";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { followOtherTabs } from "./otherTabs";
 import {
   migrateModeIds,
   autoTasksToday,
   decisionKey,
   dueOccurrences,
+  duplicateOccurrences,
   makeSeries,
+  occurrenceTaskId,
   pruneArchive,
   type ArchivedTask,
   ONE_OFF_FIELDS,
@@ -179,7 +182,8 @@ export interface CalendarTaskDetails {
 }
 
 interface Actions {
-  addTask(input: NewTaskInput): Task;
+  /** `id`: a set id instead of a new one (a repeat's day task). */
+  addTask(input: NewTaskInput, opts?: { id?: string }): Task;
   updateTask(id: string, patch: TaskPatch): void;
   deleteTask(id: string): void;
   setTaskState(id: string, to: ProcessState): Result<Task>;
@@ -417,13 +421,37 @@ export const useMios = create<MiosStore>()(
         pushEvents(...[...removed].map(([taskId, byTaskId]) => ({ type: "repeat_replaced" as const, taskId, byTaskId })));
       };
 
+      /**
+       * An extra copy of one day of a repeat (made at once in two tabs or on
+       * two devices) should never have existed, so it's removed outright, not
+       * archived or logged. Anything waiting on it waits on the kept copy, and
+       * its Google event (if any) is deleted on the next push.
+       */
+      const dropDuplicates = () => {
+        const extra = duplicateOccurrences(get().tasks);
+        if (!extra.size) return;
+        const kept = (id: string) => extra.get(id) ?? id;
+        set((s) => ({
+          tasks: s.tasks
+            .filter((t) => !extra.has(t.id))
+            .map((t) => {
+              if (!t.blockedBy.some((b) => b.kind === "task" && extra.has(b.taskId))) return t;
+              const seen = new Set<string>();
+              const blockedBy = t.blockedBy
+                .map((b) => (b.kind === "task" ? { ...b, taskId: kept(b.taskId) } : b))
+                .filter((b) => b.kind !== "task" || (b.taskId !== t.id && !seen.has(b.taskId) && !!seen.add(b.taskId)));
+              return { ...t, blockedBy };
+            }),
+        }));
+      };
+
       return {
         ...initialData(),
 
-        addTask(input) {
+        addTask(input, opts) {
           const at = now();
           const task: Task = {
-            id: uid(),
+            id: opts?.id ?? uid(),
             title: input.title.trim(),
             mode: input.mode,
             state: "ready",
@@ -987,8 +1015,9 @@ export const useMios = create<MiosStore>()(
         },
 
         addRepeatingTask(input, pattern, until) {
-          const task = get().addTask(input);
-          const series = makeSeries(task, pattern, { id: uid(), now: Date.now(), until });
+          const series = makeSeries({ ...input, title: input.title.trim() }, pattern, { id: uid(), now: Date.now(), until });
+          // The first day follows the same rule as every later one: one id per series and day.
+          const task = get().addTask(input, { id: occurrenceTaskId(series.id, series.anchorDay) });
           set((s) => ({
             repeats: [...s.repeats, series],
             tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, repeat: { seriesId: series.id, day: series.anchorDay } } : t)),
@@ -1047,16 +1076,23 @@ export const useMios = create<MiosStore>()(
           }
           if (due.length) set((s) => ({ calendarDecisions: { ...s.calendarDecisions, ...decisions } }));
 
-          // Repeating tasks made in MiOS: today's occurrence, once.
-          const occurrences = dueOccurrences(get().repeats, get().tasks, nowMs);
+          // Two copies of one day (made at once in two tabs or on two devices): keep one.
+          dropDuplicates();
+
+          // Repeating tasks made in MiOS: today's occurrence, once (a deleted one stays deleted).
+          const archived = get().archive.map((a) => a.task);
+          const occurrences = dueOccurrences(get().repeats, get().tasks, nowMs, archived);
           for (const o of occurrences) {
-            const task = get().addTask({
-              title: o.title,
-              mode: o.mode,
-              priority: o.priority,
-              scheduledStart: o.scheduledStart,
-              deadline: o.deadline,
-            });
+            const task = get().addTask(
+              {
+                title: o.title,
+                mode: o.mode,
+                priority: o.priority,
+                scheduledStart: o.scheduledStart,
+                deadline: o.deadline,
+              },
+              { id: occurrenceTaskId(o.seriesId, o.day) },
+            );
             set((s) => ({ tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, repeat: { seriesId: o.seriesId, day: o.day } } : t)) }));
             made.push(get().tasks.find((t) => t.id === task.id)!);
           }
@@ -1172,6 +1208,8 @@ export const useMios = create<MiosStore>()(
     },
   ),
 );
+
+followOtherTabs(STORAGE_KEY, () => useMios.persist.rehydrate());
 
 /** Serialize everything for a JSON export. */
 export const exportSnapshot = (): string => {
