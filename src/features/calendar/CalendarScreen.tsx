@@ -10,7 +10,8 @@ import { Button, Card, Empty } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { DayList } from "./AgendaList";
 import { CheckInDialog } from "./CheckIn";
-import { GoogleCard } from "./GoogleSync";
+import { GoogleSection } from "./GoogleSync";
+import { Subsection } from "./Subsection";
 import s from "./calendar.module.css";
 import { calStyle, lookOf, MIOS_LOOK } from "./colors";
 
@@ -153,36 +154,37 @@ export function CalendarScreen() {
         </div>
       </Card>
 
-      <GoogleCard />
-
-      <Card
-        title="Calendars"
-        hint="Import .ics files from Google, Outlook or Apple. Importing the same file again updates it; nothing is ever added twice."
-        action={
-          <Button size="sm" onClick={() => fileRef.current?.click()}>
-            Import .ics
-          </Button>
-        }
-      >
-        <input
-          ref={fileRef}
-          className={s.fileInput}
-          type="file"
-          accept=".ics,text/calendar"
-          multiple
-          onChange={onFiles}
-          tabIndex={-1}
-          aria-hidden
-        />
-        {imported.length ? (
-          <ul className={s.sources}>
-            {imported.map((c) => (
-              <SourceRow key={c.id} source={c} count={countBySource.get(c.id) ?? 0} />
-            ))}
-          </ul>
-        ) : (
-          <Empty>No calendars yet. Export one from your calendar app as an .ics file, then import it here.</Empty>
-        )}
+      <Card title="Calendars" hint="Everything MiOS brings in from your other calendars.">
+        <GoogleSection />
+        <Subsection
+          title="Calendar files"
+          hint="Import .ics files from Google, Outlook or Apple. Importing the same file again updates it; nothing is ever added twice."
+          action={
+            <Button size="sm" onClick={() => fileRef.current?.click()}>
+              Import .ics
+            </Button>
+          }
+        >
+          <input
+            ref={fileRef}
+            className={s.fileInput}
+            type="file"
+            accept=".ics,text/calendar"
+            multiple
+            onChange={onFiles}
+            tabIndex={-1}
+            aria-hidden
+          />
+          {imported.length ? (
+            <ul className={s.sources}>
+              {imported.map((c) => (
+                <SourceRow key={c.id} source={c} count={countBySource.get(c.id) ?? 0} />
+              ))}
+            </ul>
+          ) : (
+            <Empty>No calendar files yet. Export one from your calendar app as an .ics file, then import it here.</Empty>
+          )}
+        </Subsection>
       </Card>
 
       <Card title="Export" hint="One-way: a file you can open in Google, Outlook or Apple Calendar. Importing it again updates the same events.">

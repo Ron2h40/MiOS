@@ -23,7 +23,8 @@ import {
 } from "@/state/google";
 import { useCalendarLooks, useNow } from "@/state/hooks";
 import { googleAccounts, tasksTarget, useMios, type GoogleAccount, type GoogleCalendarRef } from "@/state/store";
-import { Button, Card, Pill } from "@/ui/primitives";
+import { Button, Pill } from "@/ui/primitives";
+import { Subsection } from "./Subsection";
 import s from "./calendar.module.css";
 import { calStyle, lookOf } from "./colors";
 
@@ -44,8 +45,8 @@ const ago = (iso: string, now: string) => {
   return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
-/** E2: connect Google accounts, pick their calendars, sync. */
-export function GoogleCard() {
+/** E2: connect Google accounts, pick their calendars, sync. The Google part of the Calendars card. */
+export function GoogleSection() {
   const now = useNow(30_000);
   const google = useMios((st) => st.google);
   const accounts = googleAccounts(google);
@@ -61,11 +62,11 @@ export function GoogleCard() {
 
   if (!clientId) {
     return (
-      <Card title="Google Calendar" hint="Two-way sync with your Google Calendar.">
+      <Subsection title="Google Calendar" hint="Two-way sync with your Google Calendar.">
         <p className={s.note}>
           Sync is off: add <code>NEXT_PUBLIC_GOOGLE_CLIENT_ID</code> to <code>.env.local</code> (see the README).
         </p>
-      </Card>
+      </Subsection>
     );
   }
 
@@ -78,7 +79,7 @@ export function GoogleCard() {
   const canAddMore = signedIn && accounts.length > 0;
 
   return (
-    <Card
+    <Subsection
       title={
         <>
           Google Calendar{" "}
@@ -165,7 +166,7 @@ export function GoogleCard() {
       {INVITE_ONLY && phase === "needs-sign-in" && (
         <p className={s.note}>If Google said access is blocked, this Google account isn&apos;t an invited tester yet.</p>
       )}
-    </Card>
+    </Subsection>
   );
 }
 
