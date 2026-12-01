@@ -69,7 +69,7 @@ const builders: { [K in AiKind]: Builder<K> } = {
     }),
   }),
   schedule: (p, call) => ({
-    user: `Draft today's schedule as start times (24-hour local "HH:MM") for these tasks. It is ${localClock(call)} local time now. Use only times after now and before midnight tonight, never tomorrow. Never place a task inside protected time. Leave short gaps. Skip a task rather than squeeze it in. If nothing fits, return an empty slots list and say why in one sentence. Unknown durations take ${p.defaultEstimateMinutes} minutes.\nProtected time: ${json(p.protectedBlocks)}\nTasks: ${json(p.tasks)}`,
+    user: `Draft today's schedule as start times (24-hour local "HH:MM") for these tasks. It is ${localClock(call)} local time now. Use only times after now and before midnight tonight, never tomorrow. Give every task a start time whenever there is room before midnight; skip a task only when it truly cannot fit. Put earlier deadlines and higher priority (1 is highest) first. Never place a task inside protected time. Leave short gaps. If nothing fits, return an empty slots list and say why in one sentence. Unknown durations take ${p.defaultEstimateMinutes} minutes.\nProtected time: ${json(p.protectedBlocks)}\nTasks: ${json(p.tasks)}`,
     schema: S.obj({ slots: S.arr(S.obj({ taskId: S.str, start: S.str })), why: S.str }),
   }),
   interrupt: (p) => ({

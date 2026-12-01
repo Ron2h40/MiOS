@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { findProtectedConflicts, type Task } from "@/core";
+import { completeDraft, findProtectedConflicts, type Task } from "@/core";
 import type { PriorityResult, ScheduleResult } from "@/ai/types";
 import { callAi, toAiTask } from "@/state/ai";
 import { useBusy } from "@/state/hooks";
@@ -10,6 +10,12 @@ import { formatTime } from "@/ui/format";
 import { Button } from "@/ui/primitives";
 import { AiCard, AiHelpButton, type AiStatus } from "./AiHelp";
 import s from "./ai.module.css";
+
+/** A time as local "HH:MM". */
+const toHHMM = (iso: string): string => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
 
 /** Today's date at a local "HH:MM", as ISO. */
 const todayAt = (hhmm: string): string => {
@@ -36,6 +42,8 @@ export function useQueueAi(queue: Task[], autoStart?: QueueAiFeature) {
   const [order, setOrder] = useState<AiStatus<PriorityResult>>({ state: autoStart === "order" ? "loading" : "idle" });
   const [plan, setPlan] = useState<AiStatus<ScheduleResult>>({ state: autoStart === "schedule" ? "loading" : "idle" });
   const [times, setTimes] = useState<Record<string, string>>({});
+  /** Tasks the AI left out that MiOS placed in free time. */
+  const [filled, setFilled] = useState<ReadonlySet<string>>(new Set());
 
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const aiTasks = queue.slice(0, 20).map((t) => toAiTask(t, byId));
@@ -43,7 +51,7 @@ export function useQueueAi(queue: Task[], autoStart?: QueueAiFeature) {
   const requestOrder = () => callAi("priority", { tasks: aiTasks });
   const requestPlan = () =>
     callAi("schedule", {
-      tasks: aiTasks.slice(0, 12),
+      tasks: aiTasks,
       protectedBlocks: settings.protectedBlocks,
       defaultEstimateMinutes: settings.defaultEstimateMinutes,
     });
@@ -51,8 +59,20 @@ export function useQueueAi(queue: Task[], autoStart?: QueueAiFeature) {
   type PlanReply = Awaited<ReturnType<typeof requestPlan>>;
   const showOrder = (r: OrderReply) => setOrder(r.ok ? { state: "done", result: r.result } : { state: "error", error: r.error });
   const showPlan = (r: PlanReply) => {
-    if (r.ok) setTimes(Object.fromEntries(r.result.slots.map((x) => [x.taskId, x.start])));
-    setPlan(r.ok ? { state: "done", result: r.result } : { state: "error", error: r.error });
+    if (!r.ok) {
+      setPlan({ state: "error", error: r.error });
+      return;
+    }
+    // The AI may leave tasks out: place them in the free time that's left, so the draft covers the whole queue.
+    const complete = completeDraft(
+      r.result.slots.map((x) => ({ taskId: x.taskId, start: todayAt(x.start) })),
+      queue.slice(0, 20),
+      { now: Date.now(), blocks: settings.protectedBlocks, busy, defaultMinutes: settings.defaultEstimateMinutes },
+    );
+    const slots = complete.map((x) => ({ taskId: x.taskId, start: toHHMM(x.start) }));
+    setFilled(new Set(complete.filter((x) => x.filled).map((x) => x.taskId)));
+    setTimes(Object.fromEntries(slots.map((x) => [x.taskId, x.start])));
+    setPlan({ state: "done", result: { ...r.result, slots } });
   };
 
   // Once per window, even when React runs effects twice in development.
@@ -107,7 +127,7 @@ export function useQueueAi(queue: Task[], autoStart?: QueueAiFeature) {
     setPlan({ state: "idle" });
   };
 
-  return { byId, order, plan, times, setTimes, askOrder, askPlan, finishOrder, finishPlan, slotProblem };
+  return { byId, order, plan, times, setTimes, filled, askOrder, askPlan, finishOrder, finishPlan, slotProblem };
 }
 
 export type QueueAi = ReturnType<typeof useQueueAi>;
@@ -174,7 +194,7 @@ export function OrderAnswer({ ai, onClose, onDecided }: { ai: QueueAi; onClose?:
 
 /** The draft schedule for today, with every time editable before it's used. */
 export function ScheduleAnswer({ ai, onClose, onDecided }: { ai: QueueAi; onClose?: () => void; onDecided?: () => void }) {
-  const { plan, times, setTimes, byId, slotProblem } = ai;
+  const { plan, times, setTimes, byId, slotProblem, filled } = ai;
   const decide = (apply: boolean) => {
     ai.finishPlan(apply);
     onDecided?.();
@@ -222,6 +242,7 @@ export function ScheduleAnswer({ ai, onClose, onDecided }: { ai: QueueAi; onClos
                   <span>
                     {byId.get(x.taskId)?.title ?? "Unknown task"}
                     {problem && <span className={s.sub}>{problem}: won&apos;t be applied</span>}
+                    {!problem && filled.has(x.taskId) && <span className={s.sub}>Placed by MiOS in free time: the AI left it out</span>}
                     {!problem && byId.get(x.taskId)?.scheduledStart && (
                       <span className={s.sub}>Currently {formatTime(byId.get(x.taskId)!.scheduledStart!)}</span>
                     )}

@@ -80,3 +80,63 @@ export const taskProtectedConflicts = (
     busy,
   );
 };
+
+/** A draft schedule's slot: a task and its local start. `filled` = MiOS placed it because the draft left it out. */
+export interface DraftSlot {
+  taskId: string;
+  start: ISODateTime;
+  filled?: boolean;
+}
+
+const SLOT_STEP_MINUTES = 5;
+
+/**
+ * B2: complete a draft schedule. Every task the draft left out is placed, in
+ * the order given, at the first start (on a 5-minute mark, after now and the
+ * draft's own slots) where it fits before midnight without overlapping
+ * protected time, busy calendar time or another slot. A task that fits
+ * nowhere stays out. The draft's own slots are kept as they are.
+ */
+export const completeDraft = (
+  draft: readonly DraftSlot[],
+  tasks: readonly Pick<Task, "id" | "estimateMinutes">[],
+  opts: { now: number; blocks: readonly ProtectedBlock[]; busy?: readonly BusyInterval[]; defaultMinutes: number; gapMinutes?: number },
+): DraftSlot[] => {
+  const minutes = (id: string) => tasks.find((t) => t.id === id)?.estimateMinutes ?? opts.defaultMinutes;
+  const gap = (opts.gapMinutes ?? 5) * MINUTE_MS;
+  const taken = draft.map((s) => ({ start: toMs(s.start), end: toMs(s.start) + minutes(s.taskId) * MINUTE_MS }));
+  const midnight = (() => {
+    const d = new Date(opts.now);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  })();
+  const step = SLOT_STEP_MINUTES * MINUTE_MS;
+  const out: DraftSlot[] = [...draft];
+  const placed = new Set(draft.map((s) => s.taskId));
+  for (const t of tasks) {
+    if (placed.has(t.id)) continue;
+    const length = minutes(t.id) * MINUTE_MS;
+    // After now, and after the draft's own last slot so its order is kept.
+    const after = Math.max(opts.now, ...draft.map((s) => toMs(s.start)));
+    let start = Math.ceil(after / step) * step;
+    let found: number | null = null;
+    while (start + length <= midnight) {
+      const end = start + length;
+      const clash = taken.find((x) => start < x.end + gap && end + gap > x.start);
+      if (clash) {
+        start = Math.ceil((clash.end + gap) / step) * step;
+        continue;
+      }
+      const conflict = findProtectedConflicts(new Date(start).toISOString(), minutes(t.id), opts.blocks, opts.busy)[0];
+      if (conflict) {
+        start = Math.ceil(conflict.end.getTime() / step) * step;
+        continue;
+      }
+      found = start;
+      break;
+    }
+    if (found === null) continue;
+    taken.push({ start: found, end: found + length });
+    out.push({ taskId: t.id, start: new Date(found).toISOString(), filled: true });
+  }
+  return out;
+};
