@@ -12,6 +12,7 @@ import type {
   CheckStepsResult,
   ResearchResult,
   ReviewResult,
+  ProgressResult,
   EstimateResult,
   InterruptResult,
   PopupFormat,
@@ -200,6 +201,14 @@ export const parseArticleAnswer = (
   return parseResearch(why ? `${text}\nWhy: ${why}` : text, articles, stage, undefined, "wikipedia");
 };
 
+export const parseProgress = (raw: unknown): ProgressResult | null => {
+  if (!isObj(raw)) return null;
+  const headline = str(raw.headline, 160);
+  const body = str(raw.body, 700);
+  const tip = str(raw.tip, 300);
+  return headline && body ? { headline, body, tip } : null;
+};
+
 /** Dispatch by kind. `taskIds` is needed for kinds whose answer refers to tasks. */
 export const parseResult = <K extends AiKind>(kind: K, raw: unknown, taskIds: readonly string[] = []): AiResultMap[K] | null => {
   switch (kind) {
@@ -221,6 +230,8 @@ export const parseResult = <K extends AiKind>(kind: K, raw: unknown, taskIds: re
       return parseCheckSteps(raw, taskIds.length) as AiResultMap[K] | null;
     case "review":
       return parseReview(raw) as AiResultMap[K] | null;
+    case "progress":
+      return parseProgress(raw) as AiResultMap[K] | null;
     default:
       return null;
   }

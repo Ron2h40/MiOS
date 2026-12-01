@@ -118,6 +118,18 @@ const builders: { [K in AiKind]: Builder<K> } = {
     ].join("\n"),
     schema: S.obj({ questions: S.arr(S.str), why: S.str }),
   }),
+  progress: (p) => ({
+    user: [
+      "Write a short progress note for the user's Activity page, from their numbers below.",
+      "`headline`: one short sentence on the most encouraging true thing the numbers show.",
+      "`body`: 2 or 3 sentences of facts with the real numbers, comparing with earlier weeks where it helps. Only use numbers given here; never invent any.",
+      "`tip`: one supportive, specific suggestion for the coming week, based on the weakest number. One or two sentences.",
+      "Warm but factual. If there is little data, say so plainly instead of praising.",
+      "weeksAgo 0 is the last 7 days. Percentages are null when there was nothing to count. guessRatio is actual time divided by the user's guess (2 means twice as long).",
+      `Numbers: ${json(p)}`,
+    ].join("\n"),
+    schema: S.obj({ headline: S.str, body: S.str, tip: S.str }),
+  }),
   popup: (p) => {
     const f = AI_FEATURES[p.feature];
     return {

@@ -29,6 +29,7 @@ const TABS: { id: PhoneTab; label: string; icon: string }[] = [
 /** Where each section of the desktop lives on the phone's Me page. */
 const SUB_PAGES: Record<string, string> = {
   "/history": "History",
+  "/activity": "Activity",
   "/progress": "Progress and stats",
   "/resources": "Resources",
   "/settings": "Settings",

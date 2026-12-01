@@ -10,6 +10,7 @@ import s from "./phone.module.css";
 export const STAGE_ICON: Record<Stage, string> = { child: "🌱", teen: "🌿", adult: "🌳" };
 
 const ROWS = [
+  { href: "/activity", icon: "📊", label: "Activity", hint: "Your days and weeks · everything logged" },
   { href: "/history", icon: "🕘", label: "History", hint: "Finished tasks · fix times" },
   { href: "/progress", icon: "📈", label: "Progress and stats", hint: "Stage, guesses, stats cards" },
   { href: null, icon: "💊", label: "Medicines", hint: "Daily schedules and reminders" },

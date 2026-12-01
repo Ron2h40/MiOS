@@ -24,3 +24,4 @@ export * from "./assist";
 export * from "./timeCheck";
 export * from "./freeTime";
 export * from "./meds";
+export * from "./activity";

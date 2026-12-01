@@ -26,6 +26,7 @@ const NAV = [
   { href: "/resources", label: "Resources" },
   { href: "/progress", label: "Progress" },
   { href: "/history", label: "History" },
+  { href: "/activity", label: "Activity" },
   { href: "/settings", label: "Settings" },
 ];
 

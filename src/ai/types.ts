@@ -5,7 +5,7 @@
  * plain data only. The OS core in `src/core` never imports from here: MiOS
  * must keep working with AI turned off.
  */
-import type { ISODateTime, Priority, ProcessState, ProtectedBlock, ResearchSource, Stage, TaskModeId } from "@/core";
+import type { ISODateTime, Priority, ProcessState, ProgressNote, ProgressNumbers, ProtectedBlock, ResearchSource, Stage, TaskModeId } from "@/core";
 
 /** The P0 AI features. Each one follows the stage rules in `STAGE_POLICY`. */
 export type AiFeature = "priority" | "schedule" | "interrupt" | "estimate";
@@ -153,6 +153,13 @@ export interface ReviewResult {
   why: string;
 }
 
+/**
+ * Activity page: a note on progress with one supportive tip, written from
+ * anonymous numbers only (no task titles, no medicine names).
+ */
+export type ProgressRequest = ProgressNumbers;
+export type ProgressResult = ProgressNote;
+
 // ---------------------------------------------------------------------------
 // Teen-stage pop-up questions
 // ---------------------------------------------------------------------------
@@ -199,6 +206,7 @@ export interface AiRequestMap {
   breakdown: BreakdownRequest;
   checkSteps: CheckStepsRequest;
   review: ReviewRequest;
+  progress: ProgressRequest;
 }
 export interface AiResultMap {
   priority: PriorityResult;
@@ -211,6 +219,7 @@ export interface AiResultMap {
   breakdown: BreakdownResult;
   checkSteps: CheckStepsResult;
   review: ReviewResult;
+  progress: ProgressResult;
 }
 export type AiKind = keyof AiRequestMap;
 export const AI_KINDS: readonly AiKind[] = [
@@ -224,6 +233,7 @@ export const AI_KINDS: readonly AiKind[] = [
   "breakdown",
   "checkSteps",
   "review",
+  "progress",
 ];
 
 export interface AiCall<K extends AiKind = AiKind> {

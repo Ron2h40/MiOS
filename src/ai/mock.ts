@@ -3,7 +3,7 @@
  * tried and tested offline. Answers are built from the request with simple
  * rules; the UI labels them as demo answers.
  */
-import { fixedReviewQuestions } from "@/core";
+import { factsNote, fixedReviewQuestions } from "@/core";
 import type { AiCall, AiKind, AiResultMap, PopupFormat, PopupResult } from "./types";
 
 const byDeadline = (a?: string, b?: string) => (a ?? "9999").localeCompare(b ?? "9999");
@@ -174,6 +174,10 @@ export const mockResult = <K extends AiKind>(call: AiCall<K>): AiResultMap[K] =>
       const questions = fixedReviewQuestions(0).slice(0, 2);
       if (t.estimateMinutes) questions.push(`You guessed ${t.estimateMinutes} minutes and it took ${t.actualMinutes}. What would you guess now?`);
       return { questions, why: "Demo answer: MiOS's plain review questions, plus one about your time guess." } as AiResultMap[K];
+    }
+    case "progress": {
+      const note = factsNote((call as AiCall<"progress">).payload);
+      return { ...note, tip: `${note.tip} (Demo answer, written from your numbers without AI.)` } as AiResultMap[K];
     }
     default:
       throw new Error("Unknown AI kind");
