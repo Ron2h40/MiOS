@@ -24,8 +24,25 @@ export interface ListedCalendar {
   id: string;
   summary?: string;
   summaryOverride?: string;
+  description?: string;
   primary?: boolean;
 }
+
+/** The calendar MiOS creates for tasks. The description is how MiOS recognises its own. */
+export const MIOS_CALENDAR = {
+  name: "MiOS",
+  description: "Tasks planned in MiOS. MiOS keeps this calendar up to date.",
+} as const;
+
+/** A calendar MiOS created for tasks. */
+export const isMiosCalendar = (c: ListedCalendar): boolean => c.summary === MIOS_CALENDAR.name && c.description === MIOS_CALENDAR.description;
+
+/**
+ * With several MiOS calendars in one account, the one to keep: the same on
+ * every device (the smallest id), so devices that each made one at the same
+ * moment all settle on one without talking to each other.
+ */
+export const keptMiosCalendar = (ids: readonly string[]): string | undefined => [...ids].sort()[0];
 
 /** One of an account's calendars, and whether MiOS reads it. */
 export interface CalendarRef {
@@ -43,7 +60,7 @@ export interface CalendarRef {
 export const calendarRefs = (old: readonly CalendarRef[], listed: readonly ListedCalendar[], miosCalendarId?: string): CalendarRef[] => {
   const before = new Map(old.map((c) => [c.id, c]));
   return listed
-    .filter((c) => c.id !== miosCalendarId)
+    .filter((c) => c.id !== miosCalendarId && !isMiosCalendar(c))
     .map((c) => ({
       id: c.id,
       name: c.summaryOverride || c.summary || c.id,

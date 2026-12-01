@@ -1,4 +1,4 @@
-import type { GEvent } from "./mapping";
+import { MIOS_CALENDAR, type GEvent } from "./mapping";
 import { GOOGLE_SCOPES, hasAllGoogleScopes } from "./scopes";
 
 /**
@@ -252,6 +252,7 @@ export interface GCalendar {
   id: string;
   summary?: string;
   summaryOverride?: string;
+  description?: string;
   primary?: boolean;
   accessRole?: string;
 }
@@ -302,10 +303,11 @@ export const googleApi = (account: string) => {
       return items;
     },
 
-    createCalendar: (summary: string, timeZone: string) =>
+    /** The MiOS calendar for tasks (recognised later by its name and description). */
+    createCalendar: (timeZone: string) =>
       call<{ id: string }>("/calendars", {
         method: "POST",
-        body: JSON.stringify({ summary, description: "Tasks planned in MiOS. MiOS keeps this calendar up to date.", timeZone }),
+        body: JSON.stringify({ summary: MIOS_CALENDAR.name, description: MIOS_CALENDAR.description, timeZone }),
       }),
 
     getCalendar: (id: string) => call<{ id: string }>(`/calendars/${enc(id)}`),

@@ -8,12 +8,20 @@ import type { GEvent } from "@/integrations/google/mapping";
  */
 
 const google = vi.hoisted(() => {
-  type Cal = { id: string; summary?: string; primary?: boolean };
+  type Cal = { id: string; summary?: string; description?: string; primary?: boolean };
   const accounts = new Map<string, { calendars: Cal[]; events: Map<string, GEvent[]> }>();
   const log: string[] = [];
+  /** Runs inside createCalendar, before MiOS's calendar is added: another device acting at the same moment. */
+  const hooks = { onCreate: null as null | ((account: string) => void), getError: null as null | number };
+  const MIOS = { summary: "MiOS", description: "Tasks planned in MiOS. MiOS keeps this calendar up to date." };
+  const addMios = (account: string, id: string) => {
+    const a = accounts.get(account)!;
+    a.calendars.push({ id, ...MIOS });
+    a.events.set(id, []);
+  };
   const add = (account: string, calendars: Cal[], events: Record<string, GEvent[]> = {}) =>
     accounts.set(account, { calendars, events: new Map(calendars.map((c) => [c.id, events[c.id] ?? []])) });
-  return { accounts, log, add };
+  return { accounts, log, add, hooks, addMios };
 });
 
 vi.mock("@/integrations/google/client", async (orig) => {
@@ -32,14 +40,15 @@ vi.mock("@/integrations/google/client", async (orig) => {
     },
     googleApi: (account: string) => ({
       listCalendars: async () => of(account).calendars,
-      createCalendar: async (summary: string) => {
-        const id = `mios@${account}`;
-        of(account).calendars.push({ id, summary });
-        of(account).events.set(id, []);
+      createCalendar: async () => {
+        google.hooks.onCreate?.(account);
+        const id = of(account).events.has(`mios@${account}`) ? `mios-new@${account}` : `mios@${account}`;
+        google.addMios(account, id);
         google.log.push(`create ${account}`);
         return { id };
       },
       getCalendar: async (id: string) => {
+        if (google.hooks.getError) throw new real.GoogleApiError(google.hooks.getError, "Forbidden");
         if (!of(account).events.has(id)) throw new real.GoogleApiError(404, "Not found");
         return { id };
       },
@@ -117,6 +126,8 @@ beforeEach(() => {
   forgetGoogleToken();
   google.accounts.clear();
   google.log.length = 0;
+  google.hooks.onCreate = null;
+  google.hooks.getError = null;
   st().reset();
   useAccount.setState({ status: "signed-in", account: { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "google" } });
   useGoogleRuntime.setState({ phase: "idle", message: undefined, lastResult: undefined });
@@ -250,6 +261,72 @@ describe("several Google accounts", () => {
     saveToken(ME, { accessToken: "guest-token", expiresIn: 3600 });
     await syncGoogle();
     expect(titlesFrom(`google:${ME}:${ME}`)).toEqual(["Dentist"]);
+  });
+});
+
+describe("one MiOS calendar per account", () => {
+  const miosCalendars = (account: string) =>
+    google.accounts
+      .get(account)!
+      .calendars.filter((c) => c.summary === "MiOS")
+      .map((c) => c.id)
+      .sort();
+  const tasksIn = (account: string, id: string) => google.accounts.get(account)!.events.get(id)?.map((e) => e.summary);
+
+  it("reuses a MiOS calendar made earlier instead of making another", async () => {
+    google.addMios(ME, "mios-old@me");
+    await syncGoogle();
+    expect(google.log.filter((l) => l.startsWith("create"))).toEqual([]);
+    expect(st().google.calendarId).toBe("mios-old@me");
+    expect(tasksIn(ME, "mios-old@me")).toEqual(["Write report"]);
+  });
+
+  it("several MiOS calendars settle on one (the same on every device), and the extras go", async () => {
+    google.addMios(ME, "mios-b@me");
+    google.addMios(ME, "mios-a@me");
+    google.addMios(ME, "mios-c@me");
+    st().updateGoogle({ calendarId: "mios-c@me" });
+    await syncGoogle({ refreshLists: true });
+    expect(miosCalendars(ME)).toEqual(["mios-a@me"]);
+    expect(st().google.calendarId).toBe("mios-a@me");
+    expect(tasksIn(ME, "mios-a@me")).toEqual(["Write report"]);
+  });
+
+  it("the remembered calendar deleted in Google: another MiOS calendar is adopted before making one", async () => {
+    google.addMios(ME, "mios-other@me");
+    st().updateGoogle({ calendarId: "deleted@me" });
+    await syncGoogle();
+    expect(google.log.filter((l) => l.startsWith("create"))).toEqual([]);
+    expect(st().google.calendarId).toBe("mios-other@me");
+  });
+
+  it("two devices making one at the same moment end up with one", async () => {
+    // The other device's calendar lands while this one is creating its own.
+    google.hooks.onCreate = (account) => {
+      google.hooks.onCreate = null;
+      google.addMios(account, "mios-0@other-device");
+    };
+    await syncGoogle();
+    expect(miosCalendars(ME)).toEqual(["mios-0@other-device"]);
+    expect(st().google.calendarId).toBe("mios-0@other-device");
+    expect(tasksIn(ME, "mios-0@other-device")).toEqual(["Write report"]);
+  });
+
+  it("an error from Google is never a reason to make a new calendar", async () => {
+    await syncGoogle();
+    google.log.length = 0;
+    google.hooks.getError = 403;
+    await syncGoogle();
+    expect(google.log.filter((l) => l.startsWith("create"))).toEqual([]);
+    expect(miosCalendars(ME)).toEqual([`mios@${ME}`]);
+    expect(useGoogleRuntime.getState().message).toContain(ME);
+  });
+
+  it("MiOS calendars aren't offered as calendars to read", async () => {
+    google.addMios(WORK, "mios-left@work");
+    await syncGoogle({ refreshLists: true });
+    const work = googleAccounts(st().google).find((a) => a.id === WORK)!;
+    expect(work.calendars.some((c) => c.id === "mios-left@work")).toBe(false);
   });
 });
 

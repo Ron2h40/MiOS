@@ -16,6 +16,7 @@ import {
   revokeGoogle,
   saveToken,
   type AccessToken,
+  type GCalendar,
   type GoogleApi,
   type ListResult,
 } from "@/integrations/google/client";
@@ -28,6 +29,8 @@ import {
   fromGoogle,
   GOOGLE_SOURCE,
   googleSourceId,
+  isMiosCalendar,
+  keptMiosCalendar,
   planPull,
   planPush,
   type GoogleLink,
@@ -151,7 +154,6 @@ export const ensureToken = (account: GoogleAccount): Promise<boolean> => {
 // One sync run
 // ---------------------------------------------------------------------------
 
-const MIOS_CALENDAR_NAME = "MiOS";
 let running: Promise<void> | null = null;
 
 const windowStart = () => new Date(Date.now() - CALENDAR_WINDOW.pastDays * 24 * 60 * MINUTE_MS).toISOString();
@@ -168,22 +170,61 @@ const readChanges = async (api: GoogleApi, calendarId: string, syncToken?: strin
   return { ...(await api.listEvents(calendarId, { timeMin: windowStart() })), full: true };
 };
 
-const ensureCalendar = async (api: GoogleApi): Promise<string> => {
+/** Write to this MiOS calendar from now on. A different calendar starts with a clean slate, so every task is written there. */
+const adoptCalendar = (id: string): string => {
+  if (store().google.calendarId !== id) {
+    store().updateGoogle((s) => ({ calendarId: id, links: {}, syncTokens: { ...s.syncTokens, [GOOGLE_SOURCE.mios]: "" } }));
+  }
+  return id;
+};
+
+/**
+ * Several MiOS calendars in one account (two devices made one at the same
+ * moment, or an older version made extras): keep one, the same one on every
+ * device, and delete the rest. They only hold copies of tasks, which are
+ * written again to the one kept.
+ */
+const settleMiosCalendars = async (api: GoogleApi, listed: readonly GCalendar[]): Promise<string | undefined> => {
+  const ids = listed.filter(isMiosCalendar).map((c) => c.id);
+  const keep = keptMiosCalendar(ids);
+  for (const id of ids) {
+    if (id === keep) continue;
+    try {
+      await api.deleteCalendar(id);
+    } catch (e) {
+      if (!(e instanceof GoogleApiError)) throw e;
+      // Already gone, or not MiOS's to delete: leave it.
+    }
+  }
+  return keep;
+};
+
+/**
+ * The tasks account's MiOS calendar: the one MiOS remembers, else one MiOS
+ * made earlier (found by name and description), and only then a new one.
+ * `listed`: the account's calendars, when this run fetched them anyway.
+ */
+const ensureCalendar = async (api: GoogleApi, listed?: readonly GCalendar[]): Promise<string> => {
+  if (listed) {
+    const kept = await settleMiosCalendars(api, listed);
+    if (kept) return adoptCalendar(kept);
+  }
   const g = store().google;
   if (g.calendarId) {
     try {
       await api.getCalendar(g.calendarId);
       return g.calendarId;
     } catch (e) {
-      // The user deleted the MiOS calendar in Google (or it's in another account): start a fresh one.
-      if (!(e instanceof GoogleApiError && (e.status === 404 || e.status === 410 || e.status === 403))) throw e;
-      store().updateGoogle((s) => ({ calendarId: undefined, links: {}, syncTokens: { ...s.syncTokens, [GOOGLE_SOURCE.mios]: "" } }));
+      // Deleted in Google: look for another before making one. Any other error isn't a reason for a new calendar.
+      if (!(e instanceof GoogleApiError && (e.status === 404 || e.status === 410))) throw e;
     }
   }
+  const found = await settleMiosCalendars(api, await api.listCalendars());
+  if (found) return adoptCalendar(found);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const { id } = await api.createCalendar(MIOS_CALENDAR_NAME, timeZone);
-  store().updateGoogle({ calendarId: id });
-  return id;
+  const { id } = await api.createCalendar(timeZone);
+  // Another device may have made one at the same moment: settle on one.
+  return adoptCalendar((await settleMiosCalendars(api, await api.listCalendars())) ?? id);
 };
 
 /** Apply what the MiOS calendar says changed. Returns how many tasks it moved or un-planned. */
@@ -209,8 +250,8 @@ const applyMiosChanges = (result: ListResult & { full: boolean }): number => {
 };
 
 /** The tasks account: MiOS's tasks out to its MiOS calendar, and changes made there back in. */
-const syncMiosCalendar = async (api: GoogleApi): Promise<{ sent: number; moved: number }> => {
-  const calendarId = await ensureCalendar(api);
+const syncMiosCalendar = async (api: GoogleApi, listed?: readonly GCalendar[]): Promise<{ sent: number; moved: number }> => {
+  const calendarId = await ensureCalendar(api, listed);
   let moved = 0;
   let sent = 0;
 
@@ -294,12 +335,14 @@ const run = async (refreshLists: boolean): Promise<void> => {
         continue;
       }
       const api = googleApi(start.id);
+      let listed: GCalendar[] | undefined;
       if (refreshLists) {
-        const listed = await api.listCalendars();
-        patchAccount(start.id, (a) => ({ calendars: calendarRefs(a.calendars, listed, store().google.calendarId) }));
+        listed = await api.listCalendars();
+        const fetched = listed;
+        patchAccount(start.id, (a) => ({ calendars: calendarRefs(a.calendars, fetched, store().google.calendarId) }));
       }
       if (start.id === store().google.tasksAccount) {
-        const r = await syncMiosCalendar(api);
+        const r = await syncMiosCalendar(api, listed);
         sent += r.sent;
         moved += r.moved;
       }

@@ -5,6 +5,9 @@ import { parseIcs } from "../ics";
 import {
   accountOfSource,
   calendarRefs,
+  isMiosCalendar,
+  keptMiosCalendar,
+  MIOS_CALENDAR,
   googleSourceId,
   desiredEvents,
   fromGoogle,
@@ -174,6 +177,7 @@ describe("an account's calendar choices", () => {
     { id: "me@gmail.com", summary: "me@gmail.com", primary: true },
     { id: "fam", summary: "Family" },
     { id: "mios-cal", summary: "MiOS" },
+    { id: "mios-extra", summary: "MiOS", description: "Tasks planned in MiOS. MiOS keeps this calendar up to date." },
     { id: "hol", summary: "Holidays in US", summaryOverride: "Holidays" },
   ];
 
@@ -196,6 +200,13 @@ describe("an account's calendar choices", () => {
     expect(after.find((c) => c.id === "fam")?.read).toBe(true);
     expect(after.find((c) => c.id === "hol")?.read).toBe(false);
     expect(after.some((c) => c.id === "gone")).toBe(false);
+  });
+
+  it("MiOS recognises its own calendars, and every device keeps the same one", () => {
+    expect(isMiosCalendar({ id: "x", summary: "MiOS", description: MIOS_CALENDAR.description })).toBe(true);
+    expect(isMiosCalendar({ id: "y", summary: "MiOS" })).toBe(false);
+    expect(keptMiosCalendar(["c", "a", "b"])).toBe("a");
+    expect(keptMiosCalendar([])).toBeUndefined();
   });
 
   it("source ids name the account, and the account can be read back from them", () => {
