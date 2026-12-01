@@ -36,7 +36,7 @@ import {
   type GoogleLink,
 } from "@/integrations/google/mapping";
 import { useAccount } from "./account";
-import { googleAccounts, useMios, type GoogleAccount } from "./store";
+import { googleAccounts, tasksTarget, useMios, type GoogleAccount } from "./store";
 
 /**
  * E2: Google Calendar sync for every connected account, and its live status.
@@ -325,7 +325,7 @@ const run = async (refreshLists: boolean): Promise<void> => {
   const problems: string[] = [];
   // Calendars still wanted in MiOS; anything else from Google leaves.
   const wanted = new Set<string>();
-  if (store().google.tasksAccount && accountById(store().google.tasksAccount!)) wanted.add(GOOGLE_SOURCE.mios);
+  if (tasksTarget(store().google)) wanted.add(GOOGLE_SOURCE.mios);
 
   for (const start of accounts()) {
     for (const c of start.calendars) if (c.read) wanted.add(googleSourceId(start.id, c.id));
@@ -341,7 +341,7 @@ const run = async (refreshLists: boolean): Promise<void> => {
         const fetched = listed;
         patchAccount(start.id, (a) => ({ calendars: calendarRefs(a.calendars, fetched, store().google.calendarId) }));
       }
-      if (start.id === store().google.tasksAccount) {
+      if (start.id === tasksTarget(store().google)) {
         const r = await syncMiosCalendar(api, listed);
         sent += r.sent;
         moved += r.moved;
@@ -474,28 +474,46 @@ export const setAccountHidden = (account: string, hidden: boolean) =>
     return next;
   });
 
-/**
- * Send tasks to another account's MiOS calendar. The old MiOS calendar (made
- * by MiOS) is deleted, so tasks never show twice.
- */
-export const sendTasksTo = async (account: string): Promise<void> => {
-  const g = store().google;
-  if (g.tasksAccount === account || !accountById(account)) return;
-  let note: string | undefined;
-  const old = g.tasksAccount ? accountById(g.tasksAccount) : undefined;
-  if (old && g.calendarId) {
-    try {
-      if (await ensureToken(old)) await googleApi(old.id).deleteCalendar(g.calendarId);
-      else note = `The old MiOS calendar in ${old.id} is still there; delete it in Google if you don't want it.`;
-    } catch (e) {
-      if (!(e instanceof GoogleApiError && (e.status === 404 || e.status === 410))) {
-        note = `The old MiOS calendar in ${old.id} couldn't be removed; delete it in Google if you don't want it.`;
+/** Delete the MiOS calendars MiOS made in one account. Returns a note for the person if it couldn't. */
+const removeMiosCalendars = async (account: GoogleAccount, remembered?: string): Promise<string | undefined> => {
+  const leftover = `The MiOS calendar in ${account.id} is still there; delete it in Google if you don't want it.`;
+  try {
+    if (!(await ensureToken(account))) return leftover;
+    const api = googleApi(account.id);
+    const ids = new Set((await api.listCalendars()).filter(isMiosCalendar).map((c) => c.id));
+    if (remembered) ids.add(remembered);
+    for (const id of ids) {
+      try {
+        await api.deleteCalendar(id);
+      } catch (e) {
+        if (!(e instanceof GoogleApiError && (e.status === 404 || e.status === 410))) throw e;
       }
     }
+    return undefined;
+  } catch {
+    return leftover;
   }
+};
+
+/**
+ * Where MiOS's tasks go in Google: one account's "MiOS" calendar, or nowhere
+ * (null). The MiOS calendar in the account that had them is deleted, so tasks
+ * never show twice. Tasks in MiOS stay either way.
+ */
+export const setTasksDestination = async (account: string | null): Promise<void> => {
+  const g = store().google;
+  const current = tasksTarget(g);
+  if ((account ?? undefined) === current || (account && !accountById(account))) return;
+  const old = current ? accountById(current) : undefined;
+  const note = old ? await removeMiosCalendars(old, g.calendarId) : undefined;
   store().dropGoogleSources([GOOGLE_SOURCE.mios]);
-  store().updateGoogle((s) => ({ tasksAccount: account, calendarId: undefined, links: {}, syncTokens: { ...s.syncTokens, [GOOGLE_SOURCE.mios]: "" } }));
-  await syncGoogle();
+  store().updateGoogle((s) => ({
+    ...(account ? { tasksAccount: account, tasksOff: undefined } : { tasksOff: true }),
+    calendarId: undefined,
+    links: {},
+    syncTokens: { ...s.syncTokens, [GOOGLE_SOURCE.mios]: "" },
+  }));
+  if (account) await syncGoogle();
   if (note) setPhase("error", note);
 };
 
@@ -507,7 +525,7 @@ export const removeGoogleAccount = async (id: string, { quiet = false }: { quiet
   await revokeGoogle(id);
   const g = store().google;
   const sources = store().calendarSources.filter((c) => accountOfSource(c.id) === id).map((c) => c.id);
-  const wasTasks = g.tasksAccount === id;
+  const wasTasks = tasksTarget(g) === id;
   store().dropGoogleSources(wasTasks ? [...sources, GOOGLE_SOURCE.mios] : sources);
   const left = googleAccounts(g).filter((x) => x.id !== id);
   if (!left.length) {

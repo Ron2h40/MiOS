@@ -170,6 +170,8 @@ export interface GoogleState {
   accounts?: GoogleAccount[];
   /** The account whose "MiOS" calendar gets the tasks. */
   tasksAccount?: string;
+  /** The person chose not to put MiOS tasks in Google at all. */
+  tasksOff?: boolean;
   /** The separate calendar MiOS created and writes to, in the tasks account. */
   calendarId?: string;
   /** "What changed since last time" markers, per calendar source. */
@@ -189,6 +191,10 @@ export const GOOGLE_INITIAL: GoogleState = { enabled: false, accounts: [], syncT
 
 /** Connected accounts, also for data saved before several accounts. */
 export const googleAccounts = (g: GoogleState): GoogleAccount[] => g.accounts ?? [];
+
+/** The connected account that gets MiOS's tasks, or undefined (turned off, or none connected). */
+export const tasksTarget = (g: GoogleState): string | undefined =>
+  !g.tasksOff && g.tasksAccount && googleAccounts(g).some((a) => a.id === g.tasksAccount) ? g.tasksAccount : undefined;
 
 /** One row of the morning check-in. */
 export interface CalendarAnswer {

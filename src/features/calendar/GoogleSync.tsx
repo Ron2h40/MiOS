@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { CALENDAR_COLORS } from "@/core";
 import { googleClientId, preloadGoogle } from "@/integrations/google/client";
+import { googleSourceId } from "@/integrations/google/mapping";
 import { checkRenewSupport, renewSupported } from "@/integrations/google/renew";
 import { useAccount } from "@/state/account";
 import {
@@ -12,17 +14,18 @@ import {
   googleReady,
   lastGoogleProblem,
   removeGoogleAccount,
-  sendTasksTo,
   setAccountHidden,
   setCalendarRead,
+  setTasksDestination,
   syncGoogle,
   syncNow,
   useGoogleRuntime,
 } from "@/state/google";
-import { useNow } from "@/state/hooks";
-import { googleAccounts, useMios, type GoogleAccount } from "@/state/store";
+import { useCalendarLooks, useNow } from "@/state/hooks";
+import { googleAccounts, tasksTarget, useMios, type GoogleAccount, type GoogleCalendarRef } from "@/state/store";
 import { Button, Card, Pill } from "@/ui/primitives";
 import s from "./calendar.module.css";
+import { calStyle, lookOf } from "./colors";
 
 /**
  * Until Google verifies MiOS's calendar access, only the test users listed in
@@ -120,9 +123,10 @@ export function GoogleCard() {
         </p>
       ) : google.enabled ? (
         <>
+          <TasksPicker accounts={accounts} target={tasksTarget(google)} busy={busy} />
           <ul className={s.accounts}>
             {accounts.map((a) => (
-              <AccountRow key={a.id} account={a} tasksHere={google.tasksAccount === a.id} only={accounts.length === 1} busy={busy} />
+              <AccountRow key={a.id} account={a} tasksHere={tasksTarget(google) === a.id} only={accounts.length === 1} busy={busy} />
             ))}
           </ul>
           <p className={s.note}>
@@ -165,7 +169,38 @@ export function GoogleCard() {
   );
 }
 
-/** One connected account: where tasks go, which calendars to read, hide, reconnect, remove. */
+/** Where MiOS's tasks go in Google: one account's "MiOS" calendar, or nowhere. */
+function TasksPicker({ accounts, target, busy }: { accounts: GoogleAccount[]; target?: string; busy: boolean }) {
+  return (
+    <label className={s.inline}>
+      MiOS tasks in Google
+      <select
+        value={target ?? ""}
+        disabled={busy}
+        onChange={(e) => {
+          const next = e.target.value || null;
+          const ok = next
+            ? confirm(
+                target
+                  ? `Move your tasks to ${next}? MiOS makes a “MiOS” calendar there and removes the one in ${target}.`
+                  : `Add your tasks to a “MiOS” calendar in ${next}?`,
+              )
+            : confirm(`Stop adding tasks to Google? The “MiOS” calendar in ${target} is removed. Your tasks stay in MiOS.`);
+          if (ok) void setTasksDestination(next);
+        }}
+      >
+        <option value="">Don&apos;t add tasks to Google</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.id}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** One connected account: which calendars to read (with colour and Hide), hide it all, reconnect, remove. */
 function AccountRow({ account: a, tasksHere, only, busy }: { account: GoogleAccount; tasksHere: boolean; only: boolean; busy: boolean }) {
   const ready = accountReady(a);
   return (
@@ -173,7 +208,6 @@ function AccountRow({ account: a, tasksHere, only, busy }: { account: GoogleAcco
       <div className={s.accountHead}>
         <span className={s.accountName}>
           <strong>{a.id}</strong>
-          {tasksHere && <Pill tone="tag">Tasks go here</Pill>}
           {a.hidden && <span className={s.sourceMeta}>hidden</span>}
           {!ready && <span className={s.sourceMeta}>{a.reconnect ? "needs reconnecting" : "paused"}</span>}
         </span>
@@ -183,20 +217,6 @@ function AccountRow({ account: a, tasksHere, only, busy }: { account: GoogleAcco
               Reconnect
             </Button>
           )}
-          {!tasksHere && (
-            <Button
-              size="sm"
-              variant="plain"
-              disabled={busy}
-              onClick={() => {
-                if (confirm(`Send your tasks to ${a.id}? MiOS makes a “MiOS” calendar there and removes the one in the other account.`)) {
-                  void sendTasksTo(a.id);
-                }
-              }}
-            >
-              Send tasks here
-            </Button>
-          )}
           <Button
             size="sm"
             variant="plain"
@@ -204,7 +224,7 @@ function AccountRow({ account: a, tasksHere, only, busy }: { account: GoogleAcco
             title="Hidden calendars leave the calendar, the morning check-in and free time. Planning over them warns you."
             onClick={() => setAccountHidden(a.id, !a.hidden)}
           >
-            {a.hidden ? "Show" : "Hide"}
+            {a.hidden ? "Show all" : "Hide all"}
           </Button>
           <Button
             size="sm"
@@ -225,16 +245,71 @@ function AccountRow({ account: a, tasksHere, only, busy }: { account: GoogleAcco
         <fieldset className={s.calendarPicks}>
           <legend className="visually-hidden">Calendars MiOS reads in {a.id}</legend>
           {a.calendars.map((c) => (
-            <label key={c.id} className={s.pick}>
-              <input type="checkbox" checked={c.read} onChange={(e) => setCalendarRead(a.id, c.id, e.target.checked)} />
-              <span>{c.primary ? `${c.name} (main)` : c.name}</span>
-            </label>
+            <CalendarPick key={c.id} account={a.id} calendar={c} />
           ))}
         </fieldset>
       ) : (
         <p className={s.note}>No calendars listed yet. Press Sync now to fetch them.</p>
       )}
     </li>
+  );
+}
+
+/** One of an account's calendars: read it or not, and once read, its colour and Hide. */
+function CalendarPick({ account, calendar: c }: { account: string; calendar: GoogleCalendarRef }) {
+  const sourceId = googleSourceId(account, c.id);
+  const source = useMios((st) => st.calendarSources.find((x) => x.id === sourceId));
+  const setCalendarColor = useMios((st) => st.setCalendarColor);
+  const setCalendarHidden = useMios((st) => st.setCalendarHidden);
+  const look = lookOf(sourceId, useCalendarLooks());
+  const [picking, setPicking] = useState(false);
+  const name = c.primary ? `${c.name} (main)` : c.name;
+  return (
+    <div className={`${s.calendarPick} ${source?.hidden ? s.sourceHidden : ""}`} style={calStyle(look.color)}>
+      <label className={s.pick}>
+        <input type="checkbox" checked={c.read} onChange={(e) => setCalendarRead(account, c.id, e.target.checked)} />
+        <span className={s.sourceName}>{name}</span>
+      </label>
+      {c.read && source && (
+        <span className={s.calendarTools}>
+          <button
+            type="button"
+            className={s.swatch}
+            aria-label={`Color for ${name}`}
+            aria-expanded={picking}
+            onClick={() => setPicking((p) => !p)}
+          />
+          <Button
+            size="sm"
+            variant="plain"
+            aria-pressed={!!source.hidden}
+            title="Hidden calendars leave the calendar, the morning check-in and free time. Planning over them warns you."
+            onClick={() => setCalendarHidden(sourceId, !source.hidden)}
+          >
+            {source.hidden ? "Show" : "Hide"}
+          </Button>
+        </span>
+      )}
+      {picking && (
+        <div className={s.palette} role="radiogroup" aria-label={`Color for ${name}`}>
+          {CALENDAR_COLORS.map((col) => (
+            <button
+              key={col}
+              type="button"
+              role="radio"
+              aria-checked={look.color === col}
+              aria-label={col}
+              className={s.swatch}
+              style={calStyle(col)}
+              onClick={() => {
+                setCalendarColor(sourceId, col);
+                setPicking(false);
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

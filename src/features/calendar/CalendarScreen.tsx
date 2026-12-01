@@ -66,6 +66,8 @@ export function CalendarScreen() {
 
   // Outside calendars to offer, and what each would add (items with a MiOS task go out once, as MiOS's).
   const outside = useMemo(() => sources.filter((c) => !c.mios), [sources]);
+  // Google calendars are managed in the Google card; this list is imported files.
+  const imported = useMemo(() => sources.filter((c) => c.kind === "ics"), [sources]);
   const offered = useMemo(
     () => exportableEvents(events, sources, tasks, outside.map((c) => c.id)),
     [events, sources, tasks, outside],
@@ -172,9 +174,9 @@ export function CalendarScreen() {
           tabIndex={-1}
           aria-hidden
         />
-        {sources.length ? (
+        {imported.length ? (
           <ul className={s.sources}>
-            {sources.map((c) => (
+            {imported.map((c) => (
               <SourceRow key={c.id} source={c} count={countBySource.get(c.id) ?? 0} />
             ))}
           </ul>

@@ -96,7 +96,7 @@ Object.assign(globalThis, {
 
 const { useMios, googleAccounts } = await import("../store");
 const { useAccount } = await import("../account");
-const { syncGoogle, sendTasksTo, removeGoogleAccount, setCalendarRead, googleNeedsUpgrade, useGoogleRuntime } = await import("../google");
+const { syncGoogle, setTasksDestination, removeGoogleAccount, setCalendarRead, googleNeedsUpgrade, useGoogleRuntime } = await import("../google");
 const { hiddenSourceIds } = await import("../hooks");
 const { saveToken, forgetGoogleToken } = await import("@/integrations/google/client");
 
@@ -190,11 +190,43 @@ describe("several Google accounts", () => {
 
   it("sending tasks to another account moves them, so they never show twice", async () => {
     await syncGoogle();
-    await sendTasksTo(WORK);
+    await setTasksDestination(WORK);
     expect(google.log).toContain(`delete-calendar ${ME}`);
     expect(google.accounts.get(ME)!.events.has(`mios@${ME}`)).toBe(false);
     expect(google.accounts.get(WORK)!.events.get(`mios@${WORK}`)?.map((e) => e.summary)).toEqual(["Write report"]);
     expect(st().google.tasksAccount).toBe(WORK);
+  });
+
+  it("tasks can stay out of Google: the MiOS calendar is removed and nothing is written", async () => {
+    await syncGoogle();
+    expect(google.accounts.get(ME)!.events.has(`mios@${ME}`)).toBe(true);
+    await setTasksDestination(null);
+    expect(google.log).toContain(`delete-calendar ${ME}`);
+    expect(google.accounts.get(ME)!.events.has(`mios@${ME}`)).toBe(false);
+    expect(st().google.tasksOff).toBe(true);
+    google.log.length = 0;
+    st().addTask({ title: "Another task", mode: "work", priority: 2, scheduledStart: new Date(2026, 11, 3, 9).toISOString() });
+    await syncGoogle({ refreshLists: true });
+    expect(google.log.filter((l) => l.startsWith("create"))).toEqual([]);
+    expect([...google.accounts.values()].some((a) => [...a.events.keys()].some((k) => k.startsWith("mios")))).toBe(false);
+    // Reading calendars carries on, and tasks stay in MiOS.
+    expect(titlesFrom(`google:${ME}:${ME}`)).toEqual(["Dentist"]);
+    expect(st().tasks.map((t) => t.title).sort()).toEqual(["Another task", "Write report"]);
+  });
+
+  it("turning tasks back on picks one account and writes every task there", async () => {
+    await setTasksDestination(null);
+    await setTasksDestination(WORK);
+    expect(st().google.tasksOff).toBeUndefined();
+    expect(google.accounts.get(WORK)!.events.get(`mios@${WORK}`)?.map((e) => e.summary)).toEqual(["Write report"]);
+    expect(google.accounts.get(ME)!.events.has(`mios@${ME}`)).toBe(false);
+  });
+
+  it("connecting another account while tasks are off doesn't turn them on", async () => {
+    await setTasksDestination(null);
+    st().updateGoogle((g) => ({ accounts: [...googleAccounts(g)] }));
+    await syncGoogle();
+    expect(google.log.filter((l) => l.startsWith("create"))).toEqual([]);
   });
 
   it("removing the tasks account moves tasks to the next one, and its calendars leave", async () => {
