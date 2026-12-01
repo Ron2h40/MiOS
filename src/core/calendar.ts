@@ -46,7 +46,16 @@ export interface CalendarSource {
   color?: string;
   /** MiOS's own calendar kept in an outside service: it shows in MiOS's colour, not one of its own. */
   mios?: boolean;
+  /**
+   * Hidden: out of the calendar views, the morning check-in and free time.
+   * Tasks already made from it stay; planning over one of its items warns.
+   */
+  hidden?: boolean;
 }
+
+/** Only items from calendars that aren't hidden. */
+export const visibleEvents = <E extends Pick<CalendarEvent, "sourceId">>(events: readonly E[], hidden: ReadonlySet<string>): E[] =>
+  hidden.size ? events.filter((e) => !hidden.has(e.sourceId)) : [...events];
 
 // ---------------------------------------------------------------------------
 // Colours

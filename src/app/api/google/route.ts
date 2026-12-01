@@ -1,9 +1,11 @@
 import { verifyIdToken } from "@/ai/server/identity";
-import { connectWithCode, PassError, passConfigured, renewWithPass, revokePass } from "@/integrations/google/server";
+import { connectWithCode, PassError, passConfigured, renewWithPass, revokePass, secretAccepted } from "@/integrations/google/server";
 
 /**
  * /api/google: keeps Google Calendar connected for signed-in people.
- *  GET  → { renew: boolean } whether this server is set up for it.
+ *  GET  → { renew: boolean, problem? } whether this server is set up for it
+ *         (and Google accepts its client secret: if not, everyone keeps the
+ *         hourly click instead of a Connect that always fails).
  *  POST { action: "connect", code } → { ok, accessToken, expiresIn, pass }
  *  POST { action: "renew", pass }   → { ok, accessToken, expiresIn }
  *  POST { action: "revoke", pass }  → { ok }
@@ -14,8 +16,10 @@ const MAX_FIELD = 8_000;
 
 const fail = (error: string, message: string, status: number) => Response.json({ ok: false, error, message }, { status });
 
-export function GET() {
-  return Response.json({ renew: passConfigured() });
+export async function GET() {
+  if (!passConfigured()) return Response.json({ renew: false, problem: "not_set_up" });
+  if (!(await secretAccepted())) return Response.json({ renew: false, problem: "secret_rejected" });
+  return Response.json({ renew: true });
 }
 
 export async function POST(req: Request) {

@@ -274,6 +274,10 @@
   flex-wrap: wrap;
 }
 
+.sourceHidden .sourceName {
+  opacity: 0.55;
+}
+
 .sourceName {
   display: inline-flex;
   align-items: center;
@@ -596,4 +600,50 @@ button.swatch:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Google accounts and their calendars */
+.accounts {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.account {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--fill);
+}
+
+.accountHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.accountName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.accountHidden .calendarPicks {
+  opacity: 0.55;
+}
+
+.calendarPicks {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: none;
 }

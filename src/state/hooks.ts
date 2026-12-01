@@ -29,9 +29,12 @@ import {
   stageEnteredAt,
   STAGE_POLICY,
   tasksInMode,
+  type CalendarSource,
   type ModeId,
+  visibleEvents,
 } from "@/core";
-import { useMios } from "./store";
+import { accountOfSource } from "@/integrations/google/mapping";
+import { googleAccounts, useMios, type GoogleState } from "./store";
 
 /**
  * Read-side hooks. Components select raw slices from the store and derive
@@ -162,9 +165,42 @@ export const makeWrap = (reward: Pick<DueReward, "key" | "kind" | "headline" | "
   });
 };
 
-/** E: calendar time the referee protects (unsorted or "Not MiOS" items). */
-export const useBusy = () => {
+/** Calendars the person hid, one by one or by hiding a whole Google account. */
+export const useHiddenSources = (): ReadonlySet<string> => {
+  const sources = useMios((s) => s.calendarSources);
+  const google = useMios((s) => s.google);
+  return useMemo(() => hiddenSourceIds(sources, google), [sources, google]);
+};
+
+/** The calendars hidden one by one, plus every calendar of a hidden Google account. */
+export const hiddenSourceIds = (sources: readonly CalendarSource[], google: GoogleState): Set<string> => {
+  const hiddenAccounts = new Set(googleAccounts(google).filter((a) => a.hidden).map((a) => a.id));
+  return new Set(sources.filter((c) => c.hidden || hiddenAccounts.has(accountOfSource(c.id) ?? "")).map((c) => c.id));
+};
+
+/** Calendar items from calendars that aren't hidden. */
+export const useVisibleEvents = () => {
   const events = useMios((s) => s.calendarEvents);
+  const hidden = useHiddenSources();
+  return useMemo(() => visibleEvents(events, hidden), [events, hidden]);
+};
+
+/** Busy time on hidden calendars: not protected, but planning over it warns. */
+export const useHiddenBusy = () => {
+  const events = useMios((s) => s.calendarEvents);
+  const hidden = useHiddenSources();
+  const decisions = useMios((s) => s.calendarDecisions);
+  const tasks = useMios((s) => s.tasks);
+  const sources = useMios((s) => s.calendarSources);
+  return useMemo(
+    () => (hidden.size ? busyIntervals(events.filter((e) => hidden.has(e.sourceId)), decisions, tasks, sources) : []),
+    [events, hidden, decisions, tasks, sources],
+  );
+};
+
+/** E: calendar time the referee protects (unsorted or "Not MiOS" items). Hidden calendars only warn (useHiddenBusy). */
+export const useBusy = () => {
+  const events = useVisibleEvents();
   const decisions = useMios((s) => s.calendarDecisions);
   const tasks = useMios((s) => s.tasks);
   const sources = useMios((s) => s.calendarSources);
@@ -196,9 +232,9 @@ export const useCalendarLooks = (): Map<string, CalendarLook> => {
   );
 };
 
-/** E: today's calendar items still waiting for the morning check-in. */
+/** E: today's calendar items still waiting for the morning check-in (hidden calendars left out). */
 export const usePendingToday = (now: string) => {
-  const events = useMios((s) => s.calendarEvents);
+  const events = useVisibleEvents();
   const decisions = useMios((s) => s.calendarDecisions);
   const tasks = useMios((s) => s.tasks);
   const day = now.slice(0, 13);
@@ -213,7 +249,7 @@ export const usePendingToday = (now: string) => {
 /** Calendar views: what's on each day from `from` for `days` days. Display only. */
 export const useAgenda = (from: Date, days: number, now: string) => {
   const tasks = useMios((s) => s.tasks);
-  const events = useMios((s) => s.calendarEvents);
+  const events = useVisibleEvents();
   const decisions = useMios((s) => s.calendarDecisions);
   const repeats = useMios((s) => s.repeats);
   const defaultEstimateMinutes = useMios((s) => s.settings.defaultEstimateMinutes);

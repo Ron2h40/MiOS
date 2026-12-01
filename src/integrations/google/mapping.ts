@@ -6,14 +6,60 @@ import { DUE_MARKER_MINUTES } from "../ics";
  * calendar items, and deciding what MiOS writes back. No network here, so
  * every rule is unit-tested.
  *
- * Reading: the user's main calendar, read-only.
- * Writing: only a separate "MiOS" calendar that MiOS creates.
+ * Reading: the calendars the person ticks, in each connected account, read-only.
+ * Writing: only a separate "MiOS" calendar that MiOS creates, in one account.
  */
 
 export const GOOGLE_SOURCE = {
+  /** Before several accounts: the one account's main calendar. */
   primary: "google:primary",
   mios: "google:mios",
 } as const;
+
+/** The MiOS calendar source id for one of an account's calendars. */
+export const googleSourceId = (account: string, calendarId: string): string => `google:${account}:${calendarId}`;
+
+/** A calendar as Google lists it (the parts MiOS uses). */
+export interface ListedCalendar {
+  id: string;
+  summary?: string;
+  summaryOverride?: string;
+  primary?: boolean;
+}
+
+/** One of an account's calendars, and whether MiOS reads it. */
+export interface CalendarRef {
+  id: string;
+  name: string;
+  primary?: boolean;
+  read: boolean;
+}
+
+/**
+ * An account's calendar choices after Google lists its calendars again: the
+ * choices made stay, new calendars start unticked (the main one ticked), and
+ * calendars gone from Google go. MiOS's own calendar isn't offered.
+ */
+export const calendarRefs = (old: readonly CalendarRef[], listed: readonly ListedCalendar[], miosCalendarId?: string): CalendarRef[] => {
+  const before = new Map(old.map((c) => [c.id, c]));
+  return listed
+    .filter((c) => c.id !== miosCalendarId)
+    .map((c) => ({
+      id: c.id,
+      name: c.summaryOverride || c.summary || c.id,
+      ...(c.primary ? { primary: true } : {}),
+      read: before.get(c.id)?.read ?? !!c.primary,
+    }))
+    .sort((a, b) => Number(!!b.primary) - Number(!!a.primary) || a.name.localeCompare(b.name));
+};
+
+/** The account a Google calendar source belongs to (undefined for MiOS's own and the old single one). */
+export const accountOfSource = (sourceId: string): string | undefined => {
+  if (!sourceId.startsWith("google:")) return undefined;
+  const rest = sourceId.slice("google:".length);
+  const cut = rest.indexOf(":");
+  return cut > 0 ? rest.slice(0, cut) : undefined;
+};
 
 /** The subset of a Google Calendar event resource MiOS uses. */
 export interface GEventTime {

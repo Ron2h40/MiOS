@@ -9,7 +9,7 @@ import { revokePass } from "@/integrations/google/renew";
 import { hashOf, reconcile, type Base } from "@/integrations/firebase/reconcile";
 import { deleteAll, isDenied, listen, readAll, writeAll, type RemoteChange } from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
-import { useMios, type MiosData } from "./store";
+import { googleAccounts, useMios, type MiosData } from "./store";
 import { AI_COLLECTIONS, MIOS_COLLECTIONS, SYNCED_COLLECTIONS, type AiData, type Collection } from "./syncCollections";
 
 /**
@@ -491,9 +491,11 @@ export const deleteAccount = async (password?: string): Promise<void> => {
   stop();
   set({ phase: "starting", message: undefined });
   // Unverified email accounts never synced (the rules don't allow it), so there's nothing stored.
-  // End Google Calendar's lasting approval while this sign-in still works (best effort).
-  const pass = useMios.getState().google.pass;
-  if (pass && account.verified) await revokePass(pass);
+  // End Google Calendar's lasting approvals while this sign-in still works (best effort).
+  if (account.verified) {
+    const g = useMios.getState().google;
+    for (const pass of [g.pass, ...googleAccounts(g).map((a) => a.pass)]) if (pass) await revokePass(pass);
+  }
   if (account.verified) await deleteAll(account.uid, SYNCED_COLLECTIONS);
   await deleteSignIn();
   forgetLocalData();

@@ -2,9 +2,10 @@
 
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { CALENDAR_COLORS, dayKey, exportableEvents, getMode, type CalendarEvent, type CalendarSource, type MergeReport } from "@/core";
+import { accountOfSource } from "@/integrations/google/mapping";
 import { buildIcs, parseIcs } from "@/integrations/ics";
 import { useAgenda, useCalendarLooks, useNow, usePendingToday } from "@/state/hooks";
-import { useMios } from "@/state/store";
+import { googleAccounts, useMios } from "@/state/store";
 import { Button, Card, Empty } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { DayList } from "./AgendaList";
@@ -259,10 +260,13 @@ export function CalendarScreen() {
 function SourceRow({ source: c, count }: { source: CalendarSource; count: number }) {
   const removeCalendar = useMios((st) => st.removeCalendar);
   const setCalendarColor = useMios((st) => st.setCalendarColor);
+  const setCalendarHidden = useMios((st) => st.setCalendarHidden);
+  const account = accountOfSource(c.id);
+  const accountHidden = useMios((st) => !!account && googleAccounts(st.google).some((a) => a.id === account && a.hidden));
   const look = lookOf(c.id, useCalendarLooks());
   const [picking, setPicking] = useState(false);
   return (
-    <li className={s.source} style={calStyle(look.color)}>
+    <li className={`${s.source} ${c.hidden || accountHidden ? s.sourceHidden : ""}`} style={calStyle(look.color)}>
       <span className={s.sourceName}>
         {look.mios ? (
           <span className={s.swatch} title="Shown in MiOS's color" aria-hidden />
@@ -277,9 +281,20 @@ function SourceRow({ source: c, count }: { source: CalendarSource; count: number
         )}
         <strong>{c.name}</strong>
         <span className={s.sourceMeta}>
+          {account && account !== c.name ? `${account} · ` : ""}
           {count} items · {c.kind === "ics" ? "imported" : "synced"} {new Date(c.importedAt).toLocaleDateString()}
+          {accountHidden ? " · its Google account is hidden" : c.hidden ? " · hidden" : ""}
         </span>
       </span>
+      <Button
+        size="sm"
+        variant="plain"
+        aria-pressed={!!c.hidden}
+        title="Hidden calendars leave the calendar, the morning check-in and free time. Planning over them warns you."
+        onClick={() => setCalendarHidden(c.id, !c.hidden)}
+      >
+        {c.hidden ? "Show" : "Hide"}
+      </Button>
       {c.kind === "ics" ? (
         <Button
           size="sm"

@@ -3,6 +3,9 @@ import { mergeEvents } from "@/core";
 import { makeTask, NOW } from "@/core/__tests__/fixtures";
 import { parseIcs } from "../ics";
 import {
+  accountOfSource,
+  calendarRefs,
+  googleSourceId,
   desiredEvents,
   fromGoogle,
   GOOGLE_SOURCE,
@@ -163,5 +166,44 @@ describe("what comes back from the MiOS calendar", () => {
   it("events the user made in the MiOS calendar are ordinary calendar items", () => {
     const r = planPull([{ id: "own", summary: "Dentist", start: { dateTime: "2026-11-06T09:00:00Z" } }], links, [task]);
     expect(r.others.map((g) => g.id)).toEqual(["own"]);
+  });
+});
+
+describe("an account's calendar choices", () => {
+  const listed = [
+    { id: "me@gmail.com", summary: "me@gmail.com", primary: true },
+    { id: "fam", summary: "Family" },
+    { id: "mios-cal", summary: "MiOS" },
+    { id: "hol", summary: "Holidays in US", summaryOverride: "Holidays" },
+  ];
+
+  it("starts with only the main calendar ticked, main first, MiOS's own calendar left out", () => {
+    expect(calendarRefs([], listed, "mios-cal")).toEqual([
+      { id: "me@gmail.com", name: "me@gmail.com", primary: true, read: true },
+      { id: "fam", name: "Family", read: false },
+      { id: "hol", name: "Holidays", read: false },
+    ]);
+  });
+
+  it("keeps the choices made, adds new calendars unticked and drops ones gone from Google", () => {
+    const before = [
+      { id: "me@gmail.com", name: "me@gmail.com", primary: true, read: false },
+      { id: "fam", name: "Family", read: true },
+      { id: "gone", name: "Old", read: true },
+    ];
+    const after = calendarRefs(before, listed, "mios-cal");
+    expect(after.find((c) => c.id === "me@gmail.com")?.read).toBe(false);
+    expect(after.find((c) => c.id === "fam")?.read).toBe(true);
+    expect(after.find((c) => c.id === "hol")?.read).toBe(false);
+    expect(after.some((c) => c.id === "gone")).toBe(false);
+  });
+
+  it("source ids name the account, and the account can be read back from them", () => {
+    const id = googleSourceId("me@gmail.com", "fam");
+    expect(id).toBe("google:me@gmail.com:fam");
+    expect(accountOfSource(id)).toBe("me@gmail.com");
+    expect(accountOfSource("google:mios")).toBeUndefined();
+    expect(accountOfSource("google:primary")).toBeUndefined();
+    expect(accountOfSource("ics:abc")).toBeUndefined();
   });
 });

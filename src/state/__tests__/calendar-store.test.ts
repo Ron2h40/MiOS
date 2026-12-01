@@ -135,7 +135,7 @@ describe("Google items in the store", () => {
     expect(st().calendarEvents).toHaveLength(0);
     expect(st().calendarSources).toHaveLength(0);
     expect(st().tasks).toHaveLength(1);
-    expect(st().google).toEqual({ enabled: false, syncTokens: {}, links: {}, calendarId: "cal-1" });
+    expect(st().google).toEqual({ enabled: false, accounts: [], syncTokens: {}, links: {}, calendarId: "cal-1" });
   });
 });
 

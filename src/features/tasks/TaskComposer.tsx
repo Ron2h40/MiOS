@@ -9,6 +9,7 @@ import { InterruptDialog } from "./InterruptDialog";
 import { ProtectedTimeDialog } from "./ProtectedTimeDialog";
 import { TaskFields, type TaskDraft } from "./TaskFields";
 import s from "./tasks.module.css";
+import { HiddenOverlapNote } from "./HiddenOverlap";
 
 /**
  * The new-task form. On the phone it fills a full-screen window (`bare`),
@@ -67,6 +68,7 @@ export function TaskComposer({
     <>
       <form className={s.form} onSubmit={submit}>
         <TaskFields draft={draft} onChange={setDraft} showMode={mode === "general"} autoFocus={bare && !start} />
+        <HiddenOverlapNote start={draft.scheduledStart} estimateMinutes={draft.estimateMinutes} />
         <div className={s.formRow}>
           <label>
             Repeat

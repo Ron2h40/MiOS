@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { GoogleLink } from "@/integrations/google/mapping";
+import type { CalendarRef, GoogleLink } from "@/integrations/google/mapping";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { followOtherTabs } from "./otherTabs";
 import {
@@ -148,24 +148,47 @@ interface Data {
 /** Everything MiOS keeps for one person (what's saved, exported and synced). */
 export type MiosData = Data;
 
+/** One of a connected account's calendars, and whether MiOS reads it. */
+export type GoogleCalendarRef = CalendarRef;
+
+/** A connected Google account. Its id is its email (its main calendar's id). */
+export interface GoogleAccount {
+  id: string;
+  calendars: GoogleCalendarRef[];
+  /** Signed-in only: the sealed long-lasting pass (see `pass` below). */
+  pass?: string;
+  /** The whole account is hidden (see CalendarSource.hidden). */
+  hidden?: boolean;
+  /** Google ended the connection, or it predates a permission MiOS now needs: a click is needed. */
+  reconnect?: boolean;
+}
+
 export interface GoogleState {
   /** The user connected once; sync resumes when they press Sync. */
   enabled: boolean;
-  /** The separate calendar MiOS created and writes to. */
+  /** Connected accounts (missing in data saved before several accounts). */
+  accounts?: GoogleAccount[];
+  /** The account whose "MiOS" calendar gets the tasks. */
+  tasksAccount?: string;
+  /** The separate calendar MiOS created and writes to, in the tasks account. */
   calendarId?: string;
-  /** "What changed since last time" markers, per calendar. */
+  /** "What changed since last time" markers, per calendar source. */
   syncTokens: Record<string, string>;
   /** What MiOS last wrote for each Google event id. */
   links: Record<string, GoogleLink>;
   lastSyncAt?: ISODateTime;
   /**
-   * Signed-in only: the sealed long-lasting Google pass. Only MiOS's server can
-   * open it, and only for this account (src/integrations/google/server.ts).
+   * Before several accounts: the one account's sealed pass. Each account now
+   * keeps its own. Only MiOS's server can open a pass, and only for this
+   * MiOS account (src/integrations/google/server.ts).
    */
   pass?: string;
 }
 
-export const GOOGLE_INITIAL: GoogleState = { enabled: false, syncTokens: {}, links: {} };
+export const GOOGLE_INITIAL: GoogleState = { enabled: false, accounts: [], syncTokens: {}, links: {} };
+
+/** Connected accounts, also for data saved before several accounts. */
+export const googleAccounts = (g: GoogleState): GoogleAccount[] => g.accounts ?? [];
 
 /** One row of the morning check-in. */
 export interface CalendarAnswer {
@@ -292,6 +315,8 @@ interface Actions {
     name: string;
     /** MiOS's own calendar in Google: shown in MiOS's colour. */
     mios?: boolean;
+    /** The colour for a calendar seen for the first time (e.g. carried over from the old single account). */
+    color?: string;
     items: CalendarEvent[];
     removedIds: string[];
     full: boolean;
@@ -299,6 +324,10 @@ interface Actions {
   /** E2: the user moved or deleted MiOS blocks in Google. Tasks are never deleted. */
   applyGoogleTaskChanges(moves: { taskId: string; start: ISODateTime }[], cleared: string[]): void;
   updateGoogle(patch: Partial<GoogleState> | ((g: GoogleState) => Partial<GoogleState>)): void;
+  /** Google calendars no longer read (unticked, or their account removed): their items leave MiOS. */
+  dropGoogleSources(sourceIds: readonly string[]): void;
+  /** Show or hide one calendar (any kind). */
+  setCalendarHidden(sourceId: string, hidden: boolean): void;
   /** Stop syncing: Google's items leave MiOS; tasks stay. */
   disconnectGoogle(): void;
   reset(): void;
@@ -1132,7 +1161,7 @@ export const useMios = create<MiosStore>()(
           return due.length + occurrences.length;
         },
 
-        applyGoogleItems({ sourceId, name, mios, items, removedIds, full }) {
+        applyGoogleItems({ sourceId, name, mios, color, items, removedIds, full }) {
           set((s) => {
             const removed = new Set(removedIds);
             const kept = s.calendarEvents.filter((e) =>
@@ -1146,7 +1175,8 @@ export const useMios = create<MiosStore>()(
               kind: "google",
               name,
               importedAt: now(),
-              ...(mios ? { mios: true } : { color: old?.color ?? nextCalendarColor(s.calendarSources) }),
+              ...(mios ? { mios: true } : { color: old?.color ?? color ?? nextCalendarColor(s.calendarSources) }),
+              ...(old?.hidden ? { hidden: true } : {}),
             };
             return {
               calendarEvents: events,
@@ -1176,6 +1206,34 @@ export const useMios = create<MiosStore>()(
           set((s) => ({ google: { ...s.google, ...(typeof patch === "function" ? patch(s.google) : patch) } }));
         },
 
+        dropGoogleSources(sourceIds) {
+          if (!sourceIds.length) return;
+          const drop = new Set(sourceIds);
+          set((s) => {
+            const left = s.calendarEvents.filter((e) => !drop.has(e.sourceId));
+            const pruned = pruneCalendar(left, s.calendarDecisions, Date.now());
+            const syncTokens = { ...s.google.syncTokens };
+            for (const id of drop) delete syncTokens[id];
+            return {
+              calendarEvents: pruned.events,
+              calendarDecisions: pruned.decisions,
+              calendarSources: s.calendarSources.filter((c) => !drop.has(c.id)),
+              google: { ...s.google, syncTokens },
+            };
+          });
+        },
+
+        setCalendarHidden(sourceId, hidden) {
+          set((s) => ({
+            calendarSources: s.calendarSources.map((c) => {
+              if (c.id !== sourceId) return c;
+              const next: CalendarSource = { ...c, hidden: true };
+              if (!hidden) delete next.hidden;
+              return next;
+            }),
+          }));
+        },
+
         disconnectGoogle() {
           set((s) => {
             const left = s.calendarEvents.filter((e) => !e.sourceId.startsWith("google:"));
@@ -1184,8 +1242,8 @@ export const useMios = create<MiosStore>()(
               calendarEvents: pruned.events,
               calendarDecisions: pruned.decisions,
               calendarSources: s.calendarSources.filter((c) => c.kind !== "google"),
-              // Keep the calendar id: reconnecting reuses the same MiOS calendar instead of making another.
-              google: { ...GOOGLE_INITIAL, calendarId: s.google.calendarId },
+              // Keep the calendar id: reconnecting the same account reuses the same MiOS calendar instead of making another.
+              google: { ...GOOGLE_INITIAL, calendarId: s.google.calendarId, tasksAccount: s.google.tasksAccount },
             };
           });
         },

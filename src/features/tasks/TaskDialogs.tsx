@@ -8,6 +8,7 @@ import { Button, Dialog } from "@/ui/primitives";
 import { EstimateAssist } from "@/features/ai/EstimateAssist";
 import { TaskFields, type TaskDraft } from "./TaskFields";
 import s from "./tasks.module.css";
+import { HiddenOverlapNote } from "./HiddenOverlap";
 
 /**
  * A9: guess the time before starting, so MiOS can show how close guesses get.
@@ -216,6 +217,7 @@ export function EditDialog({
       {current && (
         <div className={s.form}>
           <TaskFields draft={current} onChange={setDraft} showMode />
+          <HiddenOverlapNote start={current.scheduledStart} estimateMinutes={current.estimateMinutes} />
           {series && (
             <div className={s.repeatLine}>
               <span>

@@ -35,6 +35,7 @@ interface Reply {
   message?: string;
   accessToken?: string;
   expiresIn?: number;
+  scope?: string;
   pass?: string;
 }
 
@@ -62,11 +63,13 @@ const call = async (body: Record<string, string>): Promise<Reply> => {
 export interface FreshToken {
   accessToken: string;
   expiresIn: number;
+  /** Renewals only: what the connection may do (an older one may lack a newer permission). */
+  scope?: string;
 }
 
 const fresh = (r: Reply): FreshToken => {
   if (!r.accessToken) throw new Error("Google Calendar didn't connect.");
-  return { accessToken: r.accessToken, expiresIn: Number(r.expiresIn ?? 3600) };
+  return { accessToken: r.accessToken, expiresIn: Number(r.expiresIn ?? 3600), ...(r.scope ? { scope: r.scope } : {}) };
 };
 
 export const connectWithCode = async (code: string): Promise<FreshToken & { pass: string }> => {

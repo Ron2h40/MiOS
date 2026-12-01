@@ -1,7 +1,7 @@
 import "server-only";
 
 import { EncryptJWT, jwtDecrypt, base64url } from "jose";
-import { GOOGLE_SCOPES } from "./scopes";
+import { hasAllGoogleScopes } from "./scopes";
 
 /**
  * Google Calendar without the hourly click (signed-in people only).
@@ -49,6 +49,42 @@ const need = () => {
   return c;
 };
 
+const CHECK_MS = 10 * 60_000;
+let checked: { key: string; ok: boolean; at: number } | null = null;
+
+/**
+ * Whether Google accepts the client secret. Trades a made-up code: Google
+ * answers "invalid_client" when the secret is wrong, and "invalid_grant" (a bad
+ * code) when it's right. Remembered for 10 minutes. A failed check (Google
+ * unreachable) counts as fine, so a hiccup doesn't switch the feature off.
+ */
+export const secretAccepted = async (): Promise<boolean> => {
+  const c = config();
+  if (!c) return false;
+  const key = `${c.clientId}:${c.secret}`;
+  if (checked && checked.key === key && Date.now() - checked.at < CHECK_MS) return checked.ok;
+  let ok = true;
+  try {
+    const { data } = await postForm(TOKEN_URL, {
+      code: "mios-secret-check",
+      client_id: c.clientId,
+      client_secret: c.secret,
+      redirect_uri: "postmessage",
+      grant_type: "authorization_code",
+    });
+    ok = data.error !== "invalid_client" && data.error !== "unauthorized_client";
+  } catch {
+    ok = true;
+  }
+  checked = { key, ok, at: Date.now() };
+  return ok;
+};
+
+/** Tests only. */
+export const forgetSecretCheck = () => {
+  checked = null;
+};
+
 /** Seal a refresh token for one person. */
 export const sealPass = async (refreshToken: string, uid: string): Promise<string> => {
   const { key } = need();
@@ -93,12 +129,9 @@ const postForm = async (url: string, body: Record<string, string>): Promise<{ st
 export interface AccessToken {
   accessToken: string;
   expiresIn: number;
+  /** What the token may do: an older connection may lack a newer permission. */
+  scope?: string;
 }
-
-const hasAllScopes = (granted: string | undefined) => {
-  const have = new Set((granted ?? "").split(" "));
-  return GOOGLE_SCOPES.split(" ").every((s) => have.has(s));
-};
 
 /** Revoke a token at Google. Revoking either token ends the whole grant. Best effort. */
 export const revokeAtGoogle = async (token: string): Promise<void> => {
@@ -119,9 +152,9 @@ export const connectWithCode = async (code: string, uid: string): Promise<Access
   if (status !== 200 || !data.access_token) {
     throw new PassError("google", data.error_description || data.error || "Google didn't accept the sign-in.");
   }
-  if (!hasAllScopes(data.scope)) {
+  if (!hasAllGoogleScopes(data.scope)) {
     await revokeAtGoogle(data.access_token);
-    throw new PassError("missing_scopes", "MiOS needs both calendar permissions to sync. Please tick both boxes.");
+    throw new PassError("missing_scopes", "MiOS needs every calendar permission to sync. Please tick all the boxes.");
   }
   if (!data.refresh_token) {
     // Google only hands out a long-lasting token on a fresh approval. Ending the
@@ -153,7 +186,7 @@ export const renewWithPass = async (pass: string, uid: string): Promise<AccessTo
   if (status !== 200 || !data.access_token) {
     throw new PassError("google", data.error_description || data.error || "Google didn't renew the connection.");
   }
-  return { accessToken: data.access_token, expiresIn: Number(data.expires_in ?? 3600) };
+  return { accessToken: data.access_token, expiresIn: Number(data.expires_in ?? 3600), scope: data.scope };
 };
 
 /** Disconnect: end the approval at Google. */

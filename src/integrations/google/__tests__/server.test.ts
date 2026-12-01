@@ -7,7 +7,8 @@ vi.mock("@/ai/server/identity", () => ({
     t === "good" ? { uid: "u1", verified: true } : t === "unverified" ? { uid: "u2", verified: false } : null,
 }));
 
-const { sealPass, openPass, connectWithCode, renewWithPass, revokePass, passConfigured, PassError } = await import("../server");
+const { sealPass, openPass, connectWithCode, renewWithPass, revokePass, passConfigured, PassError, secretAccepted, forgetSecretCheck } =
+  await import("../server");
 const route = await import("@/app/api/google/route");
 
 const KEY = Buffer.alloc(32, 7).toString("base64url");
@@ -22,6 +23,7 @@ beforeEach(() => {
   vi.stubEnv("GOOGLE_PASS_KEY", KEY);
   replies = [];
   sent = [];
+  forgetSecretCheck();
   vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
     sent.push({ url, body: new URLSearchParams(init.body) });
     const r = replies.shift() ?? { status: 200, body: {} };
@@ -118,6 +120,37 @@ describe("talking to Google", () => {
   });
 });
 
+describe("checking the client secret", () => {
+  it("Google calls a made-up code a bad code when the secret is right", async () => {
+    replies.push({ status: 400, body: { error: "invalid_grant", error_description: "Malformed auth code." } });
+    expect(await secretAccepted()).toBe(true);
+    expect(sent[0].body.get("client_secret")).toBe("shh");
+  });
+
+  it("Google refuses the client when the secret is wrong", async () => {
+    replies.push({ status: 401, body: { error: "invalid_client" } });
+    expect(await secretAccepted()).toBe(false);
+  });
+
+  it("asks Google once per 10 minutes, and again as soon as the secret changes", async () => {
+    replies.push({ status: 401, body: { error: "invalid_client" } });
+    await secretAccepted();
+    expect(await secretAccepted()).toBe(false);
+    expect(sent).toHaveLength(1);
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "fixed");
+    replies.push({ status: 400, body: { error: "invalid_grant" } });
+    expect(await secretAccepted()).toBe(true);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("Google unreachable: treated as fine, so a hiccup doesn't switch it off", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("offline");
+    });
+    expect(await secretAccepted()).toBe(true);
+  });
+});
+
 describe("/api/google", () => {
   const post = (body: unknown, token = "good") =>
     route.POST(
@@ -129,10 +162,16 @@ describe("/api/google", () => {
     );
 
   it("says whether it's set up", async () => {
-    expect(await route.GET().json()).toEqual({ renew: true });
+    replies.push({ status: 400, body: { error: "invalid_grant" } });
+    expect(await (await route.GET()).json()).toEqual({ renew: true });
     vi.stubEnv("GOOGLE_CLIENT_SECRET", "");
-    expect(await route.GET().json()).toEqual({ renew: false });
+    expect(await (await route.GET()).json()).toEqual({ renew: false, problem: "not_set_up" });
     expect((await post({ action: "renew", pass: "x" })).status).toBe(501);
+  });
+
+  it("with a secret Google rejects, everyone keeps the hourly click", async () => {
+    replies.push({ status: 401, body: { error: "invalid_client", error_description: "Unauthorized" } });
+    expect(await (await route.GET()).json()).toEqual({ renew: false, problem: "secret_rejected" });
   });
 
   it("needs a verified sign-in", async () => {
