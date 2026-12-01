@@ -58,6 +58,20 @@ vi.mock("@/integrations/firebase/auth", async (orig) => ({
   idToken: async () => null,
 }));
 vi.mock("@/integrations/firebase/client", async (orig) => ({ ...(await orig<object>()), firebaseConfigured: () => true }));
+// MiOS's server for Google Calendar: what it answers, and what it was asked.
+const pass = vi.hoisted(() => ({ renew: [] as string[], revoke: [] as string[], fail: null as null | Error }));
+vi.mock("@/integrations/google/renew", async (orig) => {
+  const real = await orig<typeof import("@/integrations/google/renew")>();
+  return {
+    ...real,
+    renewWithPass: async (p: string) => {
+      pass.renew.push(p);
+      if (pass.fail) throw pass.fail;
+      return { accessToken: `at-${p}`, expiresIn: 3600 };
+    },
+    revokePass: async (p: string) => void pass.revoke.push(p),
+  };
+});
 
 // A browser's storage and page, which sync uses (Node has neither).
 const storage = new Map<string, string>();
@@ -71,6 +85,9 @@ Object.assign(globalThis, {
 });
 
 const { chooseFirstSync, deleteAccount, forgetLocalData, retrySync, startAccountWatch, useAccount } = await import("../account");
+const { ensureToken, googleReady } = await import("../google");
+const { hasValidToken, forgetGoogleToken } = await import("@/integrations/google/client");
+const { PassGoneError } = await import("@/integrations/google/renew");
 const { useMios } = await import("../store");
 const { useAi } = await import("../ai");
 
@@ -130,6 +147,10 @@ beforeEach(() => {
   st().reset();
   useAi.getState().reset();
   useAccount.setState({ status: "guest", account: null, phase: "off", message: undefined, choice: undefined });
+  pass.renew = [];
+  pass.revoke = [];
+  pass.fail = null;
+  forgetGoogleToken();
 });
 
 afterEach(() => {
@@ -445,5 +466,104 @@ describe("signing in, out and away", () => {
     await deleteAccount();
     expect([...fake.cols.values()].every((c) => c.size === 0)).toBe(true);
     expect(st().tasks).toHaveLength(0);
+  });
+});
+
+describe("what MiOS has learned", () => {
+  const review = (notes: string[], sentAt?: number) =>
+    useAi.getState().recordAnalysis({ summary: "s", notes }, ["finished a task"], sentAt);
+
+  it("clearing it removes the notes from the account too", async () => {
+    await signIn();
+    review(["guesses times low"]);
+    await settle();
+    expect(fake.cols.get("aiLog")?.size).toBe(1);
+    useAi.getState().clearLearned();
+    await settle();
+    expect(useAi.getState().log).toEqual([]);
+    expect(fake.cols.get("aiLog")?.size ?? 0).toBe(0);
+  });
+
+  it("a review that was on its way when the notes were cleared doesn't bring them back", () => {
+    const sentAt = Date.now();
+    tick(1);
+    useAi.getState().clearLearned();
+    review(["guesses times low"], sentAt);
+    expect(useAi.getState().log).toEqual([]);
+    tick(1);
+    review(["new note"], Date.now());
+    expect(useAi.getState().log[0].notes).toEqual(["new note"]);
+  });
+
+  it("clearing keeps tasks", () => {
+    add("Keep me");
+    review(["n"]);
+    useAi.getState().clearLearned();
+    expect(st().tasks.map((t) => t.title)).toContain("Keep me");
+  });
+});
+
+describe("Google Calendar's lasting connection", () => {
+  it("renews quietly from the pass when signed in", async () => {
+    await signIn();
+    st().updateGoogle({ enabled: true, pass: "p1" });
+    expect(hasValidToken()).toBe(false);
+    expect(googleReady()).toBe(true);
+    expect(await ensureToken()).toBe(true);
+    expect(pass.renew).toEqual(["p1"]);
+    expect(hasValidToken()).toBe(true);
+    // The token now lasts the hour: no second trip to the server.
+    expect(await ensureToken()).toBe(true);
+    expect(pass.renew).toHaveLength(1);
+  });
+
+  it("two syncs at once share one renewal", async () => {
+    await signIn();
+    st().updateGoogle({ pass: "p1" });
+    await Promise.all([ensureToken(), ensureToken()]);
+    expect(pass.renew).toHaveLength(1);
+  });
+
+  it("signed out, or as a guest, there's nothing to renew from", async () => {
+    st().updateGoogle({ pass: "p1" });
+    expect(googleReady()).toBe(false);
+    expect(await ensureToken()).toBe(false);
+    expect(pass.renew).toEqual([]);
+  });
+
+  it("when Google has ended it, the pass is dropped and a click is asked for", async () => {
+    await signIn();
+    st().updateGoogle({ pass: "p1" });
+    pass.fail = new PassGoneError("Google ended MiOS's Calendar access.");
+    expect(await ensureToken()).toBe(false);
+    expect(st().google.pass).toBeUndefined();
+  });
+
+  it("a server hiccup keeps the pass for next time", async () => {
+    await signIn();
+    st().updateGoogle({ pass: "p1" });
+    pass.fail = new Error("Couldn't reach MiOS");
+    expect(await ensureToken()).toBe(false);
+    expect(st().google.pass).toBe("p1");
+  });
+
+  it("a pass made on one device reaches the other, and a sync run there doesn't wipe it", async () => {
+    await signIn();
+    st().updateGoogle({ enabled: true, lastSyncAt: "2026-11-30T16:00:00.000Z" });
+    await settle();
+    // This device's Calendar sync run and the other device's Connect, at the same time.
+    st().updateGoogle({ lastSyncAt: "2026-11-30T17:05:00.000Z" });
+    other.edit<Record<string, unknown>>("meta", "google", (g) => ({ ...g, pass: "p-other" }));
+    await settle();
+    expect(st().google.pass).toBe("p-other");
+    expect(st().google.lastSyncAt).toBe("2026-11-30T17:05:00.000Z");
+    expect(remote<Record<string, unknown>>("meta", "google")).toMatchObject({ pass: "p-other", lastSyncAt: "2026-11-30T17:05:00.000Z" });
+  });
+
+  it("deleting the account ends the approval at Google", async () => {
+    await signIn();
+    st().updateGoogle({ enabled: true, pass: "p1" });
+    await deleteAccount();
+    expect(pass.revoke).toEqual(["p1"]);
   });
 });

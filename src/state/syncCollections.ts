@@ -137,7 +137,8 @@ export const MIOS_COLLECTIONS: readonly Collection<MiosData>[] = [
   singles<MiosData, "settings" | "startedAt" | "tolerances" | "celebrated" | "calendarDecisions" | "google">(
     "meta",
     ["settings", "startedAt", "tolerances", "celebrated", "calendarDecisions", "google"],
-    { settings: fieldMerge(), celebrated: unionKeys, calendarDecisions: unionKeys, tolerances: unionKeys },
+    // google: field by field, so a Calendar pass made on one device isn't lost to another device's sync run.
+    { settings: fieldMerge(), google: fieldMerge(), celebrated: unionKeys, calendarDecisions: unionKeys, tolerances: unionKeys },
   ),
 ];
 

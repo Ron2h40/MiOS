@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import { googleClientId, hasValidToken, preloadGoogle } from "@/integrations/google/client";
-import { connectGoogle, disconnectGoogle, syncGoogle, useGoogleRuntime } from "@/state/google";
+import { googleClientId, preloadGoogle } from "@/integrations/google/client";
+import { checkRenewSupport } from "@/integrations/google/renew";
+import { useAccount } from "@/state/account";
+import { connectGoogle, disconnectGoogle, googleReady, syncGoogle, useGoogleRuntime } from "@/state/google";
 import { useNow } from "@/state/hooks";
 import { useMios } from "@/state/store";
 import { Button, Card, Pill } from "@/ui/primitives";
@@ -32,8 +34,13 @@ export function GoogleCard() {
   const { phase, message, lastResult } = useGoogleRuntime();
   const clientId = googleClientId();
 
+  // Re-render when sign-in changes: it decides whether the connection renews itself.
+  useAccount((st) => st.account?.verified);
+
   useEffect(() => {
-    if (clientId) preloadGoogle();
+    if (!clientId) return;
+    preloadGoogle();
+    void checkRenewSupport();
   }, [clientId]);
 
   if (!clientId) {
@@ -47,7 +54,7 @@ export function GoogleCard() {
   }
 
   const busy = phase === "connecting" || phase === "syncing";
-  const signedIn = hasValidToken();
+  const signedIn = googleReady();
 
   return (
     <Card
@@ -94,7 +101,9 @@ export function GoogleCard() {
           {lastResult ? ` · ${lastResult}` : ""}.{" "}
           {signedIn
             ? "Syncs every few minutes while MiOS is open."
-            : "Paused until you press Sync now (Google asks MiOS to confirm about once an hour)."}
+            : google.pass
+              ? "Paused until you sign in again."
+              : "Paused until you press Sync now (Google asks MiOS to confirm about once an hour)."}
         </p>
       ) : (
         <p className={s.note}>
@@ -120,13 +129,13 @@ export function GoogleRuntime() {
   useEffect(() => {
     if (!enabled || !googleClientId()) return;
     const id = setInterval(() => {
-      if (hasValidToken() && document.visibilityState === "visible") void syncGoogle();
+      if (googleReady() && document.visibilityState === "visible") void syncGoogle();
     }, AUTO_SYNC_MS);
     return () => clearInterval(id);
   }, [enabled]);
 
   useEffect(() => {
-    if (!enabled || !hasValidToken()) return;
+    if (!enabled || !googleReady()) return;
     const id = setTimeout(() => void syncGoogle(), AFTER_CHANGE_MS);
     return () => clearTimeout(id);
   }, [enabled, tasks]);

@@ -5,6 +5,7 @@ import { migrateModeIds } from "@/core";
 import { confirmItsYou, deleteSignIn, watchAccount, type Account } from "@/integrations/firebase/auth";
 import { firebaseConfigured } from "@/integrations/firebase/client";
 import { forgetGoogleToken } from "@/integrations/google/client";
+import { revokePass } from "@/integrations/google/renew";
 import { hashOf, reconcile, type Base } from "@/integrations/firebase/reconcile";
 import { deleteAll, isDenied, listen, readAll, writeAll, type RemoteChange } from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
@@ -490,6 +491,9 @@ export const deleteAccount = async (password?: string): Promise<void> => {
   stop();
   set({ phase: "starting", message: undefined });
   // Unverified email accounts never synced (the rules don't allow it), so there's nothing stored.
+  // End Google Calendar's lasting approval while this sign-in still works (best effort).
+  const pass = useMios.getState().google.pass;
+  if (pass && account.verified) await revokePass(pass);
   if (account.verified) await deleteAll(account.uid, SYNCED_COLLECTIONS);
   await deleteSignIn();
   forgetLocalData();

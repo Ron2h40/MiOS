@@ -63,6 +63,7 @@ Settings go in `.env.local`. See [`.env.example`](.env.example) for the full lis
 | `GEMINI_API_KEY` | AI features. Get a free key at [Google AI Studio](https://aistudio.google.com/apikey). Server only |
 | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Override the default Gemini models |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google Calendar sync |
+| `GOOGLE_CLIENT_SECRET`, `GOOGLE_PASS_KEY` | Optional: keeps Calendar connected for signed-in people. Server only |
 | `NEXT_PUBLIC_FIREBASE_API_KEY`, `_AUTH_DOMAIN`, `_PROJECT_ID`, `_APP_ID` | Accounts and sync |
 | `NEXT_PUBLIC_GUEST_AI` | `real` (default) or `demo` for people who aren't signed in |
 | `NEXT_PUBLIC_GOOGLE_CALENDAR_OPEN` | Set to `1` once Google has verified the app's calendar access |
@@ -74,6 +75,7 @@ Settings go in `.env.local`. See [`.env.example`](.env.example) for the full lis
 2. Under Google Auth Platform, set up the consent screen as External and add yourself as a test user.
 3. Create an OAuth client of type Web application, with `http://localhost:3000` as an authorized JavaScript origin.
 4. Put the client ID in `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
+5. Optional, so signed-in people don't approve again every hour: put the client's secret in `GOOGLE_CLIENT_SECRET`, and 32 random bytes (base64url) in `GOOGLE_PASS_KEY`. Guests still approve about once an hour.
 
 While the app is in testing mode, only test users can connect, and Google asks them to approve again every 7 days.
 

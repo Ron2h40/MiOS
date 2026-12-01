@@ -158,6 +158,11 @@ export interface GoogleState {
   /** What MiOS last wrote for each Google event id. */
   links: Record<string, GoogleLink>;
   lastSyncAt?: ISODateTime;
+  /**
+   * Signed-in only: the sealed long-lasting Google pass. Only MiOS's server can
+   * open it, and only for this account (src/integrations/google/server.ts).
+   */
+  pass?: string;
 }
 
 export const GOOGLE_INITIAL: GoogleState = { enabled: false, syncTokens: {}, links: {} };

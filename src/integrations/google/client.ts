@@ -1,19 +1,17 @@
 import type { GEvent } from "./mapping";
+import { GOOGLE_SCOPES } from "./scopes";
 
 /**
- * E2: talking to Google from the browser. Sign-in uses Google Identity
- * Services' token model: no server, no client secret, no refresh token.
+ * E2: talking to Google from the browser, with Google Identity Services.
  * Google's access token lasts about an hour; it's kept in this browser until
  * then, so a reload or a new visit within the hour doesn't ask again. It's
  * removed on Disconnect and on sign-out.
+ *  - Guests use the token model: no server, and a click about once an hour.
+ *  - Signed-in people (when the server is set up) use the code model: the
+ *    server keeps the connection alive (see ./server.ts and ./renew.ts).
  */
 
-export const GOOGLE_SCOPES = [
-  // Read the user's own calendar.
-  "https://www.googleapis.com/auth/calendar.events.readonly",
-  // Create the separate MiOS calendar and manage events on it, and nothing else.
-  "https://www.googleapis.com/auth/calendar.app.created",
-].join(" ");
+export { GOOGLE_SCOPES };
 
 const API = "https://www.googleapis.com/calendar/v3";
 const GIS_SRC = "https://accounts.google.com/gsi/client";
@@ -36,7 +34,22 @@ interface TokenClient {
   requestAccessToken(overrides?: { prompt?: string }): void;
 }
 
+interface CodeResponse {
+  code?: string;
+  scope?: string;
+  error?: string;
+  error_description?: string;
+}
+
 interface GoogleOAuth2 {
+  initCodeClient(config: {
+    client_id: string;
+    scope: string;
+    ux_mode: "popup";
+    select_account?: boolean;
+    callback: (r: CodeResponse) => void;
+    error_callback?: (e: { type: string; message?: string }) => void;
+  }): { requestCode(): void };
   initTokenClient(config: {
     client_id: string;
     scope: string;
@@ -108,6 +121,10 @@ const setToken = (t: Token | null) => {
   }
 };
 
+/** Keep an access token the server handed over (see ./renew.ts). */
+export const saveToken = (accessToken: string, expiresIn: number) =>
+  setToken({ value: accessToken, expiresAt: Date.now() + expiresIn * 1000 });
+
 /** On sign-out: forget the token here, without revoking MiOS's access in Google. */
 export const forgetGoogleToken = () => setToken(null);
 
@@ -117,6 +134,15 @@ export const hasValidToken = () => {
 };
 
 export class GoogleAuthError extends Error {}
+
+const popupError = (e: { type: string; message?: string }) =>
+  new GoogleAuthError(
+    e.type === "popup_closed"
+      ? "The Google window was closed."
+      : e.type === "popup_failed_to_open"
+        ? "Your browser blocked the Google window. Allow pop-ups for this site."
+        : e.message || "Google sign-in failed.",
+  );
 
 /**
  * Ask Google for an access token. Call from a click: Google shows a popup.
@@ -137,10 +163,31 @@ export const requestToken = async (clientId: string, prompt: "" | "consent" | "s
         setToken({ value: r.access_token, expiresAt: Date.now() + Number(r.expires_in ?? 3600) * 1000 });
         resolve();
       },
-      error_callback: (e) =>
-        reject(new GoogleAuthError(e.type === "popup_closed" ? "The Google window was closed." : e.type === "popup_failed_to_open" ? "Your browser blocked the Google window. Allow pop-ups for this site." : e.message || "Google sign-in failed.")),
+      error_callback: (e) => reject(popupError(e)),
     });
     client.requestAccessToken({ prompt });
+  });
+};
+
+/**
+ * Signed-in people: ask Google for a one-time code (call from a click: Google
+ * shows a popup). The server trades it for a connection that lasts.
+ */
+export const requestCode = async (clientId: string, chooseAccount: boolean): Promise<string> => {
+  const oauth2 = await loadGis();
+  return new Promise<string>((resolve, reject) => {
+    const client = oauth2.initCodeClient({
+      client_id: clientId,
+      scope: GOOGLE_SCOPES,
+      ux_mode: "popup",
+      select_account: chooseAccount,
+      callback: (r) => {
+        if (r.error || !r.code) return reject(new GoogleAuthError(r.error_description || r.error || "Google sign-in failed."));
+        resolve(r.code);
+      },
+      error_callback: (e) => reject(popupError(e)),
+    });
+    client.requestCode();
   });
 };
 

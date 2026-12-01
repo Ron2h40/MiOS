@@ -12,11 +12,14 @@ import {
   hasValidToken,
   insertEvent,
   listEvents,
+  requestCode,
   requestToken,
   revokeGoogle,
+  saveToken,
   updateEvent,
   type ListResult,
 } from "@/integrations/google/client";
+import { connectWithCode, PassGoneError, renewSupported, renewWithPass, revokePass } from "@/integrations/google/renew";
 import {
   desiredEvents,
   fromGoogle,
@@ -25,6 +28,7 @@ import {
   planPush,
   type GoogleLink,
 } from "@/integrations/google/mapping";
+import { useAccount } from "./account";
 import { useMios } from "./store";
 
 /**
@@ -182,14 +186,47 @@ const run = async (): Promise<void> => {
   });
 };
 
+/** Signed in with a verified email: the account's data (and so the pass) syncs. */
+const signedIn = () => !!useAccount.getState().account?.verified;
+
+/** A sync can run now: a live token, or a pass the server can renew it from. */
+export const googleReady = (): boolean => hasValidToken() || (!!useMios.getState().google.pass && signedIn());
+
+let renewing: Promise<boolean> | null = null;
+
+/** A live access token, renewed quietly from the pass if needed. False: a click is needed. */
+export const ensureToken = (): Promise<boolean> => {
+  if (hasValidToken()) return Promise.resolve(true);
+  const pass = useMios.getState().google.pass;
+  if (!pass || !signedIn()) return Promise.resolve(false);
+  renewing ??= renewWithPass(pass)
+    .then(({ accessToken, expiresIn }) => {
+      saveToken(accessToken, expiresIn);
+      return true;
+    })
+    .catch((e) => {
+      if (e instanceof PassGoneError) {
+        // Only forget the pass this attempt used: another device may have just saved a new one.
+        useMios.getState().updateGoogle((g) => (g.pass === pass ? { pass: undefined } : {}));
+        setPhase("needs-sign-in", e.message);
+      } else setPhase("error", e instanceof Error ? e.message : "Couldn't renew the Calendar connection.");
+      return false;
+    })
+    .finally(() => {
+      renewing = null;
+    });
+  return renewing;
+};
+
 /** Run one sync; overlapping calls share the run in progress. */
 export const syncGoogle = async (): Promise<void> => {
   if (!googleClientId()) return;
-  if (!hasValidToken()) {
+  if (!googleReady()) {
     setPhase("needs-sign-in");
     return;
   }
-  running ??= run()
+  running ??= ensureToken()
+    .then((ok) => (ok ? run() : undefined))
     .catch((e) => {
       if (e instanceof GoogleAuthError) setPhase("needs-sign-in");
       else setPhase("error", e instanceof Error ? e.message : "Sync failed.");
@@ -210,17 +247,28 @@ export const connectGoogle = async ({ chooseAccount = true }: { chooseAccount?: 
   if (!clientId) return;
   setPhase("connecting");
   try {
-    await requestToken(clientId, chooseAccount ? "select_account" : "");
+    if (signedIn() && renewSupported()) {
+      // Signed in: connect once, and the server keeps it going.
+      const code = await requestCode(clientId, chooseAccount);
+      const { accessToken, expiresIn, pass } = await connectWithCode(code);
+      saveToken(accessToken, expiresIn);
+      useMios.getState().updateGoogle({ enabled: true, pass });
+    } else {
+      // Guests: Google asks again about once an hour.
+      await requestToken(clientId, chooseAccount ? "select_account" : "");
+      useMios.getState().updateGoogle({ enabled: true });
+    }
   } catch (e) {
     setPhase("needs-sign-in", e instanceof Error ? e.message : "Google sign-in failed.");
     return;
   }
-  useMios.getState().updateGoogle({ enabled: true });
   await syncGoogle();
 };
 
 /** Revoke access and remove Google's items from MiOS. Tasks and the MiOS calendar in Google stay. */
 export const disconnectGoogle = async (): Promise<void> => {
+  const pass = useMios.getState().google.pass;
+  if (pass && signedIn()) await revokePass(pass);
   await revokeGoogle();
   useMios.getState().disconnectGoogle();
   useGoogleRuntime.setState({ phase: "idle", message: undefined, lastResult: undefined });

@@ -58,6 +58,15 @@ export default function PrivacyPage() {
             you add to MiOS in the morning check-in becomes a normal task, and is treated like any other task.
           </p>
           <p>
+            <strong>Google Calendar.</strong> If you connect it, MiOS reads your main calendar and writes only to a
+            separate &ldquo;MiOS&rdquo; calendar it creates. As a guest, Google&apos;s approval lasts about an hour and
+            stays in this browser. Signed in, MiOS&apos;s server turns your approval into one that lasts, locks it with a
+            key only the server has (it works for your account only) and keeps the locked copy with your account&apos;s
+            data, so Calendar stays connected without asking every hour. The server itself keeps nothing.
+            Disconnecting, or deleting your account, ends the approval at Google. You can also remove MiOS at any time
+            in your Google Account&apos;s third-party connections.
+          </p>
+          <p>
             <strong>Medicine presets</strong> are for personal tracking only and are not medical advice.
           </p>
           <p>
