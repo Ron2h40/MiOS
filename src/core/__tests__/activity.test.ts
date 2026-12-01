@@ -121,10 +121,10 @@ describe("sleep, food and medicine", () => {
     ],
     items: ITEMS,
     medLogs: [
-      { id: "l1", medId: "wb", day: "2026-11-30", at: at(30, 8, 5), status: "taken" as const },
+      { id: "l1", medId: "vd", day: "2026-11-30", at: at(30, 8, 5), status: "taken" as const },
       { id: "l2", medId: "rit", day: "2026-11-30", at: at(30, 8), status: "taken" as const, entryId: "med-entry" },
     ],
-    meds: [{ id: "wb", name: "Wellbutrin", doses: [], days: { kind: "every" } }, { id: "rit", name: "Ritalin", presetId: "methylphenidate-ir", doses: [], days: { kind: "every" } }] as never,
+    meds: [{ id: "vd", name: "Vitamin D", doses: [], days: { kind: "every" } }, { id: "rit", name: "Ritalin", presetId: "methylphenidate-ir", doses: [], days: { kind: "every" } }] as never,
     events: [ev("med_logged", at(30, 8, 5), { scheduled: true, lateMinutes: 5 }), ev("med_logged", at(30, 8), { scheduled: true, lateMinutes: 90 })],
   };
 
@@ -137,7 +137,7 @@ describe("sleep, food and medicine", () => {
     expect(d.meals).toBe(1);
     expect(d.meds).toEqual({ onTime: 1, late: 1, dismissed: 0 });
     // A preset medicine logged through daily medicines shows once, by its name.
-    expect(d.marks.filter((m) => m.icon === "💊").map((m) => m.label).sort()).toEqual(["Ritalin", "Wellbutrin"]);
+    expect(d.marks.filter((m) => m.icon === "💊").map((m) => m.label).sort()).toEqual(["Ritalin", "Vitamin D"]);
   });
 
   it("a week shows sleep per night and the average", () => {
@@ -162,8 +162,8 @@ describe("timeline", () => {
     events,
     entries: [{ id: "c", itemId: "coffee", at: at(30, 8, 10) }],
     items: ITEMS,
-    medLogs: [{ id: "l", medId: "wb", day: "2026-11-30", at: at(30, 8, 5), status: "dismissed" }],
-    meds: [{ id: "wb", name: "Wellbutrin", doses: [], days: { kind: "every" } }] as never,
+    medLogs: [{ id: "l", medId: "vd", day: "2026-11-30", at: at(30, 8, 5), status: "dismissed" }],
+    meds: [{ id: "vd", name: "Vitamin D", doses: [], days: { kind: "every" } }] as never,
     look: taskLookup([report], [], events),
   });
 
@@ -174,19 +174,19 @@ describe("timeline", () => {
       "Thought first, before asking AI",
       "Reordered the queue",
       "☕ Coffee logged",
-      "💊 Wellbutrin",
+      "💊 Vitamin D",
       "Added “Write report”",
       "Moved up to teen stage",
     ]);
     expect(items[0]).toMatchObject({ pill: { tone: "done", text: "Done" }, sub: "1 h 20 min · you guessed 1 h 30 min · on time", mode: "work" });
     expect(items[1].pill).toEqual({ tone: "running", text: "Running" });
-    expect(items.find((i) => i.text === "💊 Wellbutrin")?.pill).toEqual({ tone: "warn", text: "Dismissed" });
+    expect(items.find((i) => i.text === "💊 Vitamin D")?.pill).toEqual({ tone: "warn", text: "Dismissed" });
     // The end of running (to done) isn't a line of its own: "Finished" says it.
     expect(items.filter((i) => i.text.includes("Write report"))).toHaveLength(3);
   });
 
   it("filters by kind and searches the words", () => {
-    expect(filterTimeline(items, "med", "").map((i) => i.text)).toEqual(["💊 Wellbutrin"]);
+    expect(filterTimeline(items, "med", "").map((i) => i.text)).toEqual(["💊 Vitamin D"]);
     expect(filterTimeline(items, "all", "coffee").map((i) => i.text)).toEqual(["☕ Coffee logged"]);
     expect(filterTimeline(items, "all", "your choice").length).toBe(2);
     expect(filterTimeline(items, "stage", "")).toHaveLength(1);
