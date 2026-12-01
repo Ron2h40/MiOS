@@ -11,6 +11,7 @@ import { ReviewRuntime } from "@/features/assist/ReviewRuntime";
 import { TimeCheckRuntime } from "@/features/assist/TimeTaken";
 import { CalendarRuntime } from "@/features/calendar/CheckIn";
 import { GoogleRuntime } from "@/features/calendar/GoogleSync";
+import { GuideFloater } from "@/features/guide/GuideFloater";
 import { useHydrated } from "@/state/hooks";
 import { Toaster } from "@/ui/toast";
 import { PhoneHome } from "./PhoneHome";
@@ -70,6 +71,7 @@ export function PhoneShell({ children }: { children: ReactNode }) {
       {hydrated && (
         <>
           <PhoneWindows mode={mode ?? "general"} />
+          <GuideFloater phone />
           <AiRuntime />
           <CalendarRuntime />
           <GoogleRuntime />

@@ -79,7 +79,7 @@ export function AiHelpButton({
   );
 }
 
-const ERROR_TEXT: Record<AiErrorCode, string> = {
+export const ERROR_TEXT: Record<AiErrorCode, string> = {
   rate_limited: "The free AI limit is used up for now. Try again in a minute, or carry on without it.",
   unavailable: "AI isn't reachable right now. Everything else still works.",
   bad_response: "The AI answer didn't make sense. Try again.",

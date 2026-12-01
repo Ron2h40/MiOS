@@ -12,6 +12,7 @@ import { ReviewRuntime } from "@/features/assist/ReviewRuntime";
 import { TimeCheckRuntime } from "@/features/assist/TimeTaken";
 import { CalendarRuntime, CheckInBanner } from "@/features/calendar/CheckIn";
 import { GoogleRuntime } from "@/features/calendar/GoogleSync";
+import { GuideFloater } from "@/features/guide/GuideFloater";
 import { PhoneShell } from "@/features/phone/PhoneShell";
 import { usePhone } from "@/features/phone/usePhone";
 import { RewardBanner, StreakBadge } from "@/features/rewards/Rewards";
@@ -90,6 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Toaster />
       {hydrated && (
         <>
+          <GuideFloater />
           <AiRuntime />
           <CalendarRuntime />
           <GoogleRuntime />

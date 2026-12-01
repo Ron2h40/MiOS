@@ -4,6 +4,7 @@
  * rules; the UI labels them as demo answers.
  */
 import { factsNote, fixedReviewQuestions } from "@/core";
+import { MIOS_GUIDE_KNOWLEDGE } from "./guideKnowledge";
 import type { AiCall, AiKind, AiResultMap, PopupFormat, PopupResult } from "./types";
 
 const byDeadline = (a?: string, b?: string) => (a ?? "9999").localeCompare(b ?? "9999");
@@ -174,6 +175,21 @@ export const mockResult = <K extends AiKind>(call: AiCall<K>): AiResultMap[K] =>
       const questions = fixedReviewQuestions(0).slice(0, 2);
       if (t.estimateMinutes) questions.push(`You guessed ${t.estimateMinutes} minutes and it took ${t.actualMinutes}. What would you guess now?`);
       return { questions, why: "Demo answer: MiOS's plain review questions, plus one about your time guess." } as AiResultMap[K];
+    }
+    case "guide": {
+      // Demo: the MiOS facts line that shares the most words with the question.
+      const q = (call as AiCall<"guide">).payload.question.toLowerCase();
+      const filler = new Set(["what", "does", "how", "where", "when", "this", "that", "with", "have", "from", "your", "which", "about", "can", "the", "and", "for", "work", "mios"]);
+      const words = q.split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !filler.has(w));
+      const lines = MIOS_GUIDE_KNOWLEDGE.split("\n")
+        .map((l) => l.replace(/^- /, "").trim())
+        .filter((l) => l.length > 30);
+      const best = lines.map((l) => ({ l, score: words.filter((w) => l.toLowerCase().includes(w)).length })).sort((a, b) => b.score - a.score)[0];
+      const answer =
+        best && best.score > 0
+          ? best.l
+          : "I can help with anything about using MiOS: pages, tasks, stages, calendars, resources and settings. What would you like to know?";
+      return { answer: `${answer} (Demo answer: with an API key, I answer in my own words.)` } as AiResultMap[K];
     }
     case "progress": {
       const note = factsNote((call as AiCall<"progress">).payload);

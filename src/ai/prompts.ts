@@ -2,6 +2,7 @@
  * Prompt and JSON-schema builders, one per AI kind. Pure functions, so they
  * can be tested and reviewed without calling a model.
  */
+import { MIOS_GUIDE_KNOWLEDGE } from "./guideKnowledge";
 import { AI_FEATURES, type AiCall, type AiKind, type AiRequestMap } from "./types";
 
 export interface BuiltPrompt {
@@ -130,6 +131,21 @@ const builders: { [K in AiKind]: Builder<K> } = {
     ].join("\n"),
     schema: S.obj({ headline: S.str, body: S.str, tip: S.str }),
   }),
+  guide: (p) => ({
+    user: [
+      `The user is on this page: ${p.page.slice(0, 80)}.`,
+      p.history.length
+        ? `The conversation so far:\n${p.history
+            .slice(-6)
+            .map((h) => `${h.from === "you" ? "User" : "Guide"}: ${h.text.slice(0, 600)}`)
+            .join("\n")}`
+        : "",
+      `The user asks: ${json(p.question.slice(0, 500))}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    schema: S.obj({ answer: S.str }),
+  }),
   popup: (p) => {
     const f = AI_FEATURES[p.feature];
     return {
@@ -188,8 +204,25 @@ export const buildArticlePrompt = (
   };
 };
 
+/**
+ * The guide's rules: it is MiOS's help desk, nothing more. It never sees the
+ * user's data, and it explains features rather than doing the user's planning.
+ */
+const GUIDE_RULES = [
+  "You are the help assistant inside MiOS. You only help people understand and use MiOS: what it is, what it's for, where things are and how each feature works.",
+  "Answer only from the MiOS facts below. If they don't cover something, say you're not sure and suggest the Feedback link in the footer. Never invent features, buttons or settings.",
+  "If asked about anything that isn't using MiOS, say kindly that you can only help with MiOS.",
+  "Never plan, prioritize or decide the user's tasks or day for them, even if asked. Explain which MiOS feature helps (for example Suggest an order, Draft today's schedule, Sort by priority & deadline) or how to do it themselves. MiOS exists to train their own planning.",
+  "You can't see the user's tasks or data, only which page they're on. Don't pretend otherwise.",
+  "Be friendly and brief: 1 to 4 short sentences, or a few short steps. Name buttons and pages exactly as written in the facts. Put the answer in `answer`.",
+  "MiOS facts:",
+  MIOS_GUIDE_KNOWLEDGE.trim(),
+].join("\n");
+
 export const buildPrompt = <K extends AiKind>(call: AiCall<K>): BuiltPrompt => {
   const built = (builders[call.kind] as Builder<K>)(call.payload, call);
+  // The guide knows MiOS, not the user: no learned notes, no stage rules.
+  if (call.kind === "guide") return { system: `${BASE_RULES}\n${GUIDE_RULES}`, user: built.user, schema: built.schema };
   const system = call.kind === "popup" ? BASE_RULES : `${BASE_RULES}\n${stageRule(call.context.stage)}`;
   return { system, user: `${contextBlock(call)}\n\n${built.user}`, schema: built.schema };
 };

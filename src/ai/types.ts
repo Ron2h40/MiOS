@@ -160,6 +160,21 @@ export interface ReviewResult {
 export type ProgressRequest = ProgressNumbers;
 export type ProgressResult = ProgressNote;
 
+/**
+ * The in-app guide: answers questions about using MiOS. It gets the open page
+ * and the conversation so far, never the user's tasks, logs or medicines.
+ */
+export interface GuideRequest {
+  question: string;
+  /** The page the user is on, e.g. "Calendar" or "Phone · Home". */
+  page: string;
+  /** Earlier turns of this conversation, oldest first (kept short). */
+  history: { from: "you" | "guide"; text: string }[];
+}
+export interface GuideResult {
+  answer: string;
+}
+
 // ---------------------------------------------------------------------------
 // Teen-stage pop-up questions
 // ---------------------------------------------------------------------------
@@ -207,6 +222,7 @@ export interface AiRequestMap {
   checkSteps: CheckStepsRequest;
   review: ReviewRequest;
   progress: ProgressRequest;
+  guide: GuideRequest;
 }
 export interface AiResultMap {
   priority: PriorityResult;
@@ -220,6 +236,7 @@ export interface AiResultMap {
   checkSteps: CheckStepsResult;
   review: ReviewResult;
   progress: ProgressResult;
+  guide: GuideResult;
 }
 export type AiKind = keyof AiRequestMap;
 export const AI_KINDS: readonly AiKind[] = [
@@ -234,6 +251,7 @@ export const AI_KINDS: readonly AiKind[] = [
   "checkSteps",
   "review",
   "progress",
+  "guide",
 ];
 
 export interface AiCall<K extends AiKind = AiKind> {
