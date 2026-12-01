@@ -30,6 +30,7 @@ export function AiRuntime() {
       if (!batch.length || !b8Active(settings.stage)) return;
 
       const byId = new Map(tasks.map((t) => [t.id, t]));
+      const sentAt = Date.now();
       const r = await callAi("analyze", {
         triggers: batch.map((e) => describeEvent(e, byId)),
         recentEvents: events.slice(-30).map((e) => describeEvent(e, byId)),
@@ -38,7 +39,7 @@ export function AiRuntime() {
         habits: medHabits(meds, medLogs, resourceEntries, Date.now(), settings.medDayStartHour ?? 0),
       });
       // Failures are dropped quietly; the next action tries again.
-      if (r.ok) useAi.getState().recordAnalysis(r.result, batch.map((e) => describeEvent(e, byId)));
+      if (r.ok) useAi.getState().recordAnalysis(r.result, batch.map((e) => describeEvent(e, byId)), sentAt);
     };
 
     const unsubscribe = onLocalEvents((fresh) => {

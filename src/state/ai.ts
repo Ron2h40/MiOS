@@ -45,7 +45,13 @@ interface AiState {
   demo: boolean;
   demoReason?: DemoReason;
 
-  recordAnalysis(result: AnalyzeResult, triggers: string[]): void;
+  /** When "Clear what MiOS has learned" was last used (ms). Reviews sent before it are dropped. */
+  learnedClearedAt: number;
+
+  /** `sentAt`: when the review was asked for (ms); it's dropped if the notes were cleared since. */
+  recordAnalysis(result: AnalyzeResult, triggers: string[], sentAt?: number): void;
+  /** Forget the background review history and its notes, on every device. Pop-up questions stay. */
+  clearLearned(): void;
   /** `tapOnly`: only questions answered by tapping (the phone). */
   takePopup(feature: AiFeature, tapOnly?: boolean): Promise<PopupQuestion | null>;
   refillPopups(feature: AiFeature, tapOnly?: boolean): Promise<void>;
@@ -57,6 +63,7 @@ const initial = () => ({
   popupHistory: emptyByFeature<string[]>(() => []),
   popupStock: emptyByFeature<PopupQuestion[]>(() => []),
   demo: false,
+  learnedClearedAt: 0,
 });
 
 /** Compact task shape sent to the model. */
@@ -110,7 +117,9 @@ export const useAi = create<AiState>()(
     (set, get) => ({
       ...initial(),
 
-      recordAnalysis(result, triggers) {
+      recordAnalysis(result, triggers, sentAt = Date.now()) {
+        // A review that was on its way when the notes were cleared would bring the old notes back.
+        if (sentAt < get().learnedClearedAt) return;
         const entry: AnalysisEntry = { id: crypto.randomUUID(), at: new Date().toISOString(), triggers, ...result };
         set((s) => ({ log: [entry, ...s.log].slice(0, B8_LOG_LIMIT) }));
       },
@@ -158,6 +167,10 @@ export const useAi = create<AiState>()(
         }
       },
 
+      clearLearned() {
+        set({ log: [], learnedClearedAt: Date.now() });
+      },
+
       reset() {
         set(initial());
       },
@@ -166,7 +179,7 @@ export const useAi = create<AiState>()(
       name: "mios:ai:v1",
       version: 1,
       storage: createJSONStorage(() => window.localStorage),
-      partialize: ({ log, popupHistory, popupStock }) => ({ log, popupHistory, popupStock }),
+      partialize: ({ log, popupHistory, popupStock, learnedClearedAt }) => ({ log, popupHistory, popupStock, learnedClearedAt }),
     },
   ),
 );

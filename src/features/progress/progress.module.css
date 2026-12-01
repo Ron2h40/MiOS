@@ -167,6 +167,13 @@
   line-height: 1.55;
 }
 
+.learned {
+  margin: 0;
+  padding-left: 1.25em;
+  display: grid;
+  gap: var(--space-1);
+}
+
 @media (max-width: 640px) {
   .stages {
     grid-template-columns: 1fr;

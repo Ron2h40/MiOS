@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import type { ProtectedBlock } from "@/core";
 import { aiAccessNotice } from "@/ai/access";
+import { plainNames } from "@/ai/backgroundLog";
 import { AccountCard } from "@/features/account/DeleteAccount";
 import { AiDisclosureText } from "@/features/ai/AiDisclosure";
 import { useAccount } from "@/state/account";
@@ -159,6 +160,7 @@ export function SettingsScreen() {
         <div className={s.prose}>
           <AiDisclosureText />
           <p>{aiAccessNotice(synced)}</p>
+          <LearnedNotes synced={synced} />
         </div>
       </Card>
 
@@ -200,5 +202,43 @@ export function SettingsScreen() {
         </div>
       </Card>
     </div>
+  );
+}
+
+const NO_NOTES: string[] = [];
+
+/** What the background review has noticed, and a way to wipe it without erasing anything else. */
+function LearnedNotes({ synced }: { synced: boolean }) {
+  const notes = useAi((st) => st.log[0]?.notes ?? NO_NOTES);
+  const reviews = useAi((st) => st.log.length);
+  const toast = useToast((st) => st.show);
+  return (
+    <>
+      <p>
+        <strong>What MiOS has learned about you</strong>
+      </p>
+      {notes.length ? (
+        <ul className={s.learned}>
+          {notes.map((n) => (
+            <li key={n}>{plainNames(n)}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>{reviews ? "Nothing noted yet." : "Nothing yet. MiOS learns from what you do at child and teen stage."}</p>
+      )}
+      <div className={s.row}>
+        <Button
+          disabled={!reviews}
+          onClick={() => {
+            const where = synced ? " on every device" : "";
+            if (!confirm(`Clear what MiOS has learned${where}? The AI starts noticing from scratch. Your tasks, history and progress stay.`)) return;
+            useAi.getState().clearLearned();
+            toast("MiOS has forgotten what it learned.");
+          }}
+        >
+          Clear what MiOS has learned
+        </Button>
+      </div>
+    </>
   );
 }
