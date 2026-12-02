@@ -24,8 +24,11 @@ export interface FreeTime {
   freeMinutes: number;
 }
 
-/** Agenda kinds that take up time. Deadlines, free calendar items and all-day items don't. */
-const TAKES_TIME = new Set<AgendaItem["kind"]>(["task", "busy", "pending", "auto"]);
+/**
+ * Agenda kinds that take up time. Deadlines, free calendar items and all-day
+ * items don't. A repeat's upcoming day takes its time too, as in any calendar.
+ */
+const TAKES_TIME = new Set<AgendaItem["kind"]>(["task", "busy", "pending", "auto", "repeat"]);
 
 const nextMidnight = (now: number): number => {
   const d = new Date(now);

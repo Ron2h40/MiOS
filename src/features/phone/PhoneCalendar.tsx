@@ -22,10 +22,14 @@ const HOUR_MS = 3_600_000;
 const MORNING_HOUR = 7;
 const LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
-/** Agenda kinds that take up time on the grid. Deadlines and all-day items sit above it. */
-const ON_GRID = new Set<AgendaItem["kind"]>(["task", "busy", "pending", "auto"]);
+/**
+ * Agenda kinds that take up time on the grid. Deadlines and all-day items sit
+ * above it. A repeat's upcoming days are drawn from its rule, like any
+ * calendar's repeating events, until the day's task is made.
+ */
+const ON_GRID = new Set<AgendaItem["kind"]>(["task", "busy", "pending", "auto", "repeat"]);
 
-type BlockKind = "busy" | "task" | "protected" | "free";
+type BlockKind = "busy" | "task" | "repeat" | "protected" | "free";
 
 interface Block {
   start: number;
@@ -87,7 +91,7 @@ const dayBlocks = (items: readonly AgendaItem[], blocks: readonly ProtectedBlock
       .map((i) => ({
         start: Math.max(i.start, from),
         end: Math.min(i.end!, to),
-        kind: (i.kind === "task" ? "task" : "busy") as BlockKind,
+        kind: (i.kind === "task" ? "task" : i.kind === "repeat" ? "repeat" : "busy") as BlockKind,
         title: i.title,
         ...(i.taskId ? { taskId: i.taskId } : {}),
       })),

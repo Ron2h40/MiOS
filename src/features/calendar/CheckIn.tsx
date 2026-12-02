@@ -297,6 +297,21 @@ export function CalendarRuntime() {
     const n = run();
     if (n) toast(`Added ${n} repeating ${n === 1 ? "task" : "tasks"} to today.`);
   }, [day, run, toast]);
+  // Coming back to MiOS (a tab left open overnight, a phone app reopened): make today's tasks right away,
+  // instead of waiting for the next minute tick.
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      const n = run();
+      if (n) toast(`Added ${n} repeating ${n === 1 ? "task" : "tasks"} to today.`);
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+    };
+  }, [run, toast]);
   // A copy can also arrive later through sync, from a tab or device still on the old code.
   useEffect(() => dropDuplicateDays(), [tasks, dropDuplicateDays]);
   return null;

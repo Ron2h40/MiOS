@@ -1520,6 +1520,14 @@ a.menuRow {
   color: color-mix(in srgb, var(--accent) 70%, var(--text)) !important;
 }
 
+/* A repeat's upcoming day: drawn from its rule; the task itself is made on the day. */
+.block_repeat {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0.85;
+}
+
 .block_free {
   background: none;
   border: 1.5px dashed color-mix(in srgb, var(--green) 55%, transparent);

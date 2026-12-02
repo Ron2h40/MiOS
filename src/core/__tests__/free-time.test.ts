@@ -25,6 +25,16 @@ describe("free time today", () => {
     expect(r.freeMinutes).toBe(60 + 120 + 9 * 60);
   });
 
+  it("an upcoming repeat day takes its time, like any calendar's repeating event", () => {
+    const r = freeTimeToday([item("repeat", at(18), at(19), "Gym")], [], at(17));
+    expect(r.slots.map((x) => [x.kind, new Date(x.start).getHours()])).toEqual([
+      ["free", 17],
+      ["busy", 18],
+      ["free", 19],
+    ]);
+    expect(r.freeMinutes).toBe(60 + 5 * 60);
+  });
+
   it("ignores deadlines, all-day and free calendar items, and anything already over", () => {
     const r = freeTimeToday(
       [
