@@ -1784,6 +1784,13 @@ a.menuRow {
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
+}
+
+/* A label never grows wider than the card: long names wrap onto more lines instead. */
+.allDay > li {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .allDayItem {
@@ -1798,9 +1805,8 @@ a.menuRow {
   font-size: 13px !important;
   font-weight: 600;
   text-align: left;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .allDay_due {
