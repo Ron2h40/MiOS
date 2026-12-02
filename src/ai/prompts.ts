@@ -46,6 +46,27 @@ const localClock = (call: AiCall): string => {
   }
 };
 
+/** An ISO time as the user's local "Tue 21:00", so the model doesn't misread UTC as another day. */
+const localWhen = (call: AiCall, iso: string): string => {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: call.context.timeZone }).format(
+      new Date(iso),
+    );
+  } catch {
+    return iso;
+  }
+};
+
+/** Tasks with their deadlines and planned starts in local time, plus today's weekday to read them against. */
+const localTasks = (call: AiCall, tasks: readonly { deadline?: string; scheduledStart?: string }[]) =>
+  `Today is ${localWhen(call, call.context.now).split(" ")[0]}; deadlines and planned starts are local times.\nTasks: ${json(
+    tasks.map((t) => ({
+      ...t,
+      ...(t.deadline ? { deadline: localWhen(call, t.deadline) } : {}),
+      ...(t.scheduledStart ? { scheduledStart: localWhen(call, t.scheduledStart) } : {}),
+    })),
+  )}`;
+
 const S = {
   str: { type: "string" },
   num: { type: "number" },
@@ -61,8 +82,8 @@ const S = {
 type Builder<K extends AiKind> = (payload: AiRequestMap[K], call: AiCall<K>) => Omit<BuiltPrompt, "system">;
 
 const builders: { [K in AiKind]: Builder<K> } = {
-  priority: (p) => ({
-    user: `Suggest the order to do these Ready tasks in. Weigh deadlines, priority (1 is highest), and time needed. Use the task ids exactly.\nTasks: ${json(p.tasks)}`,
+  priority: (p, call) => ({
+    user: `Suggest the order to do these Ready tasks in. Weigh deadlines, priority (1 is highest), and time needed. Use the task ids exactly.\n${localTasks(call, p.tasks)}`,
     schema: S.obj({
       order: S.arr(S.str),
       reasons: S.arr(S.obj({ taskId: S.str, why: S.str })),
@@ -76,7 +97,7 @@ const builders: { [K in AiKind]: Builder<K> } = {
       "Give a short reason for each task's place, one sentence each, and in `why` one sentence about the plan as a whole.",
       `Unknown durations take ${p.defaultEstimateMinutes} minutes.`,
       `Protected time (MiOS keeps tasks out of it): ${json(p.protectedBlocks)}`,
-      `Tasks: ${json(p.tasks)}`,
+      localTasks(call, p.tasks),
     ].join("\n"),
     schema: S.obj({ order: S.arr(S.str), reasons: S.arr(S.obj({ taskId: S.str, why: S.str })), why: S.str }),
   }),

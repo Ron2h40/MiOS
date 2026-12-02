@@ -147,6 +147,22 @@ describe("prompts", () => {
     expect(user).toContain("It is 22:24 local time now");
     expect(user).toContain("give only the order");
     expect(user).toContain("Include every task once");
+    expect(user).toContain("Today is Mon; deadlines and planned starts are local times.");
+  });
+
+  it("gives the order and schedule prompts deadlines in local time, not UTC", () => {
+    const call = {
+      kind: "schedule",
+      context: { stage: "child", now: "2026-12-01T20:00:00.000Z", timeZone: "America/Los_Angeles", notes: [] },
+      payload: { tasks: [{ id: "a", title: "Jobs", deadline: "2026-12-02T05:00:00.000Z", scheduledStart: "2026-12-02T01:01:00.000Z" }], protectedBlocks: [], defaultEstimateMinutes: 30 },
+    } as unknown as AiCall;
+    const user = buildPrompt(call).user;
+    // 05:00 UTC on Dec 2 is 9 PM on Tue Dec 1 in Los Angeles.
+    expect(user).toContain('"deadline":"Tue 21:00"');
+    expect(user).toContain('"scheduledStart":"Tue 17:01"');
+    expect(user).not.toContain("2026-12-02T05:00");
+    const priority = buildPrompt({ ...call, kind: "priority", payload: { tasks: (call.payload as { tasks: unknown[] }).tasks } } as unknown as AiCall).user;
+    expect(priority).toContain('"deadline":"Tue 21:00"');
   });
 
   it("tells the model never to write internal codes", () => {
