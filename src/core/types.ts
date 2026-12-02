@@ -49,8 +49,13 @@ export interface Task {
   estimateMinutes?: number;
   /** A9: accumulated running time, in minutes. */
   actualMinutes: number;
-  /** Set while the task is Running; used to accumulate actual time. */
+  /** Set while the task is Running and its timer is on; used to accumulate actual time. */
   runningSince?: ISODateTime;
+  /**
+   * Set while a Running task is paused: it stays in Running (and counts
+   * toward the cap), but its timer is off until it's resumed.
+   */
+  pausedAt?: ISODateTime;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
   /** When the task last changed state (used by starvation, A5). */

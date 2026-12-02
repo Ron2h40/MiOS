@@ -55,7 +55,7 @@ export function FocusView() {
       <div className={s.center}>
         {task ? (
           <>
-            <span className={s.label}>Running</span>
+            <span className={s.label}>{task.pausedAt ? "Paused" : "Running"}</span>
             <h1 className={s.title}>{task.title}</h1>
             <div className={s.timer} aria-label="Time spent">
               {clock(elapsedMin * 60)}
@@ -67,8 +67,8 @@ export function FocusView() {
               </p>
             )}
             <p className={s.source}>
-              Counted the whole time this task is Running, since you first pressed Start, including time away. You can
-              correct it after you finish, or later in History.
+              Counted while this task is Running, including time away, but not while it&apos;s paused. You can correct it
+              after you finish, or later in History.
             </p>
             {task.steps?.length ? (
               <div className={s.steps}>
@@ -76,7 +76,11 @@ export function FocusView() {
               </div>
             ) : null}
             <div className={s.actions}>
-              <Button onClick={() => act(task.id, "ready")}>Pause</Button>
+              {task.pausedAt ? (
+                <Button onClick={() => useMios.getState().resumeTask(task.id)}>Resume</Button>
+              ) : (
+                <Button onClick={() => useMios.getState().pauseTask(task.id)}>Pause</Button>
+              )}
               <Button variant="primary" onClick={() => act(task.id, "done")}>
                 Done
               </Button>

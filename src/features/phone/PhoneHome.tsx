@@ -156,7 +156,9 @@ function RunningCard({
   return (
     <section className={s.nowCard}>
       <span className={s.nowLabel}>
-        <span className={s.pulse} aria-hidden /> Running{more > 0 ? ` · ${more} more` : ""}
+        {task.pausedAt ? "❚❚ Paused" : <span className={s.pulse} aria-hidden />}
+        {task.pausedAt ? "" : " Running"}
+        {more > 0 ? ` · ${more} more` : ""}
       </span>
       <h2 className={s.nowTitle}>{task.title}</h2>
       <TaskMeta task={task} now={Date.parse(now)} />
@@ -170,9 +172,15 @@ function RunningCard({
         </p>
       )}
       <div className={s.nowActions}>
-        <button type="button" className={`${s.bigButton} ${s.btnSoft}`} onClick={() => onMove(task, "ready")}>
-          ❚❚ Pause
-        </button>
+        {task.pausedAt ? (
+          <button type="button" className={`${s.bigButton} ${s.btnSoft}`} onClick={() => useMios.getState().resumeTask(task.id)}>
+            ▶ Resume
+          </button>
+        ) : (
+          <button type="button" className={`${s.bigButton} ${s.btnSoft}`} onClick={() => useMios.getState().pauseTask(task.id)}>
+            ❚❚ Pause
+          </button>
+        )}
         <button type="button" className={`${s.bigButton} ${s.btnGreen}`} onClick={() => onMove(task, "done")}>
           ✓ Done
         </button>

@@ -41,6 +41,8 @@ export function TaskRow({
   handlers: RowHandlers;
 }) {
   const tasks = useMios((st) => st.tasks);
+  const pauseTask = useMios((st) => st.pauseTask);
+  const resumeTask = useMios((st) => st.resumeTask);
   const setTaskState = useMios((st) => st.setTaskState);
   const deleteTask = useMios((st) => st.deleteTask);
   const resolveBlocker = useMios((st) => st.resolveBlocker);
@@ -68,7 +70,7 @@ export function TaskRow({
       <div>
         <div className={`${s.title} ${task.state === "done" ? s.titleDone : ""}`}>{task.title}</div>
         <div className={s.meta}>
-          <StatePill state={task.state} />
+          <StatePill state={task.state} paused={!!task.pausedAt} />
           <span>P{task.priority}</span>
           {showMode && <span>{getMode(task.mode).label}</span>}
           {task.deadline && (
@@ -155,16 +157,26 @@ export function TaskRow({
             Start
           </Button>
         )}
-        {task.state === "running" && (
-          <>
-            <Button size="sm" variant="primary" onClick={() => router.push(`/focus?task=${task.id}`)}>
-              Focus
-            </Button>
-            <Button size="sm" onClick={() => move("ready")}>
-              Pause
-            </Button>
-          </>
-        )}
+        {task.state === "running" &&
+          (task.pausedAt ? (
+            <>
+              <Button size="sm" variant="primary" onClick={() => resumeTask(task.id)}>
+                Resume
+              </Button>
+              <Button size="sm" onClick={() => move("ready")}>
+                Back to queue
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" variant="primary" onClick={() => router.push(`/focus?task=${task.id}`)}>
+                Focus
+              </Button>
+              <Button size="sm" onClick={() => pauseTask(task.id)}>
+                Pause
+              </Button>
+            </>
+          ))}
         {(task.state === "ready" || task.state === "running") && (
           <Button size="sm" variant="success" onClick={() => move("done")}>
             Done

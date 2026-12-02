@@ -141,8 +141,17 @@ export const runningIntervals = (events: readonly MiosEvent[], now: number): Int
   const open = new Map<string, number>();
   const out: Interval[] = [];
   for (const e of events) {
-    if (e.type !== "task_state_changed") continue;
     const t = Date.parse(e.at);
+    if (e.type === "task_resumed") {
+      open.set(e.taskId, t);
+      continue;
+    }
+    if (e.type === "task_paused") {
+      if (open.has(e.taskId)) out.push({ start: open.get(e.taskId)!, end: t });
+      open.delete(e.taskId);
+      continue;
+    }
+    if (e.type !== "task_state_changed") continue;
     if (e.to === "running") open.set(e.taskId, t);
     else if (e.from === "running" && open.has(e.taskId)) {
       out.push({ start: open.get(e.taskId)!, end: t });

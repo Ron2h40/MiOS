@@ -106,6 +106,10 @@ export const describeEvent = (e: MiosEvent, tasksById: ReadonlyMap<string, Task>
       return `${when} added ${title(e.taskId)}${e.isInterrupt ? " as an interrupt" : ""}`;
     case "task_state_changed":
       return `${when} moved ${title(e.taskId)} from ${e.from} to ${e.to}`;
+    case "task_paused":
+      return `${when} paused ${title(e.taskId)} (still running)`;
+    case "task_resumed":
+      return `${when} resumed ${title(e.taskId)}`;
     case "interrupt_previewed":
       return `${when} chose to ${e.decision === "run_first" ? "run an interrupt first" : "queue an interrupt"}`;
     case "deadlock_broken":

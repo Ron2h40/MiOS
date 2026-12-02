@@ -120,6 +120,11 @@
   color: var(--state-done);
   background: var(--state-done-soft);
 }
+/* A Running task that's paused: still Running, timer off. */
+.paused {
+  color: var(--state-blocked);
+  background: var(--state-blocked-soft);
+}
 .neutral {
   color: var(--text-secondary);
   background: var(--fill);

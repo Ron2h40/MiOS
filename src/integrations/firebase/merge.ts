@@ -115,7 +115,7 @@ export const TASK_RULES: FieldRules = {
   stamp: (t) => t.updatedAt as string | undefined,
   groups: [
     {
-      fields: ["state", "actualMinutes", "runningSince", "completedAt", "stateChangedAt"],
+      fields: ["state", "actualMinutes", "runningSince", "pausedAt", "completedAt", "stateChangedAt"],
       stamp: (t) => t.stateChangedAt as string | undefined,
     },
   ],

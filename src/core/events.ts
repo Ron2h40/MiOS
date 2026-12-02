@@ -12,6 +12,9 @@ import type { ISODateTime, ProcessState, Stage, TaskModeId } from "./types";
 export type MiosEvent =
   | { type: "task_created"; at: ISODateTime; stage: Stage; taskId: string; mode: TaskModeId; isInterrupt: boolean }
   | { type: "task_state_changed"; at: ISODateTime; stage: Stage; taskId: string; from: ProcessState; to: ProcessState }
+  /** A Running task was paused (timer off, still Running) or resumed. */
+  | { type: "task_paused"; at: ISODateTime; stage: Stage; taskId: string }
+  | { type: "task_resumed"; at: ISODateTime; stage: Stage; taskId: string }
   | {
       type: "task_completed";
       at: ISODateTime;

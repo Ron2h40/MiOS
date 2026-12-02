@@ -59,7 +59,8 @@ const STATE_LABEL: Record<ProcessState, string> = {
   done: "Done",
 };
 
-export function StatePill({ state }: { state: ProcessState }) {
+export function StatePill({ state, paused }: { state: ProcessState; paused?: boolean }) {
+  if (state === "running" && paused) return <span className={cx(s.pill, s.paused)}>Paused</span>;
   return <span className={cx(s.pill, s[state])}>{STATE_LABEL[state]}</span>;
 }
 

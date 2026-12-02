@@ -87,8 +87,17 @@ export const runningSpans = (events: readonly MiosEvent[], now: number): TaskInt
   const open = new Map<string, number>();
   const out: TaskInterval[] = [];
   for (const e of events) {
-    if (e.type !== "task_state_changed") continue;
     const t = Date.parse(e.at);
+    if (e.type === "task_resumed") {
+      open.set(e.taskId, t);
+      continue;
+    }
+    if (e.type === "task_paused") {
+      if (open.has(e.taskId)) out.push({ taskId: e.taskId, start: open.get(e.taskId)!, end: t });
+      open.delete(e.taskId);
+      continue;
+    }
+    if (e.type !== "task_state_changed") continue;
     if (e.to === "running") open.set(e.taskId, t);
     else if (e.from === "running" && open.has(e.taskId)) {
       out.push({ taskId: e.taskId, start: open.get(e.taskId)!, end: t });
@@ -351,9 +360,13 @@ const eventItem = (e: MiosEvent, i: number, look: TaskLookup): TimelineItem | nu
       const mode = look.mode(e.taskId);
       if (e.to === "running") return { ...base, kind: "task", mode, text: `${e.from === "blocked" ? "Resumed" : "Started"} ${t}`, pill: { tone: "running", text: "Running" } };
       if (e.to === "blocked") return { ...base, kind: "task", mode, text: `${t} is waiting`, pill: { tone: "blocked", text: "Blocked" } };
-      if (e.from === "running" && e.to === "ready") return { ...base, kind: "task", mode, text: `Paused ${t}` };
+      if (e.from === "running" && e.to === "ready") return { ...base, kind: "task", mode, text: `Put ${t} back in the queue` };
       return null;
     }
+    case "task_paused":
+      return { ...base, kind: "task", mode: look.mode(e.taskId), text: `Paused ${quoted(look.title(e.taskId))}`, pill: { tone: "done", text: "Paused" } };
+    case "task_resumed":
+      return { ...base, kind: "task", mode: look.mode(e.taskId), text: `Resumed ${quoted(look.title(e.taskId))}`, pill: { tone: "running", text: "Running" } };
     case "task_completed": {
       const task = look.task(e.taskId);
       const parts = [

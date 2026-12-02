@@ -49,11 +49,38 @@ export const transition = (task: Task, to: ProcessState, now: ISODateTime): Resu
     state: to,
     actualMinutes,
     runningSince: to === "running" ? now : undefined,
+    pausedAt: undefined,
     completedAt: to === "done" ? now : undefined,
     stateChangedAt: now,
     updatedAt: now,
   });
 };
+
+/**
+ * Pause a Running task: it stays Running, its timer stops, and the time so
+ * far is added to `actualMinutes`.
+ */
+export const pauseTask = (task: Task, now: ISODateTime): Result<Task> => {
+  if (task.state !== "running") return err("Only a running task can be paused.");
+  if (task.pausedAt) return ok(task);
+  return ok({
+    ...task,
+    actualMinutes: task.actualMinutes + (task.runningSince ? minutesBetween(task.runningSince, now) : 0),
+    runningSince: undefined,
+    pausedAt: now,
+    stateChangedAt: now,
+    updatedAt: now,
+  });
+};
+
+/** Resume a paused task: its timer starts again. */
+export const resumeTask = (task: Task, now: ISODateTime): Result<Task> => {
+  if (task.state !== "running") return err("Only a running task can be resumed.");
+  if (!task.pausedAt) return ok(task);
+  return ok({ ...task, runningSince: now, pausedAt: undefined, stateChangedAt: now, updatedAt: now });
+};
+
+export const isPaused = (task: Pick<Task, "state" | "pausedAt">): boolean => task.state === "running" && !!task.pausedAt;
 
 /** A6: the referee's cap on how many tasks may run at once. */
 export const runningCount = (tasks: readonly Task[]): number =>

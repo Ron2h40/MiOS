@@ -307,7 +307,13 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
       )}
 
       <div className={s.actionGrid}>
-        {task.state === "running" && <ActionButton icon="❚❚" label="Pause" onClick={() => move("ready")} />}
+        {task.state === "running" && !task.pausedAt && <ActionButton icon="❚❚" label="Pause" onClick={() => useMios.getState().pauseTask(id)} />}
+        {task.state === "running" && task.pausedAt && (
+          <>
+            <ActionButton icon="▶" label="Resume" onClick={() => useMios.getState().resumeTask(id)} />
+            <ActionButton icon="↩" label="Back to queue" onClick={() => move("ready")} />
+          </>
+        )}
         {task.state === "ready" && <ActionButton icon="▶" label="Start" onClick={start} />}
         {task.state !== "blocked" && <ActionButton icon="✓" label="Done" tone="green" onClick={() => move("done")} />}
         {task.state === "ready" && (

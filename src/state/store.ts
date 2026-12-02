@@ -42,6 +42,8 @@ import {
   readyQueue,
   splitByDeadline,
   stageEnteredAt,
+  pauseTask,
+  resumeTask,
   startTask,
   transition,
   type Blocker,
@@ -223,6 +225,10 @@ interface Actions {
   updateTask(id: string, patch: TaskPatch): void;
   deleteTask(id: string): void;
   setTaskState(id: string, to: ProcessState): Result<Task>;
+  /** Pause a Running task: it stays Running, its timer stops. */
+  pauseTask(id: string): Result<Task>;
+  /** Start a paused task's timer again. */
+  resumeTask(id: string): Result<Task>;
 
   addBlocker(taskId: string, blocker: NewBlocker): void;
   removeBlocker(taskId: string, blockerId: string, opts?: { breakingDeadlock?: number }): void;
@@ -602,6 +608,28 @@ export const useMios = create<MiosStore>()(
             get().checkStageUp();
           }
           return ok(updated);
+        },
+
+        pauseTask(id) {
+          const task = get().tasks.find((t) => t.id === id);
+          if (!task) return err("Task not found.");
+          if (task.pausedAt) return ok(task);
+          const r = pauseTask(task, now());
+          if (!r.ok) return r;
+          replaceTask(id, () => r.value);
+          pushEvents({ type: "task_paused", taskId: id });
+          return r;
+        },
+
+        resumeTask(id) {
+          const task = get().tasks.find((t) => t.id === id);
+          if (!task) return err("Task not found.");
+          if (!task.pausedAt) return ok(task);
+          const r = resumeTask(task, now());
+          if (!r.ok) return r;
+          replaceTask(id, () => r.value);
+          pushEvents({ type: "task_resumed", taskId: id });
+          return r;
         },
 
         addBlocker(taskId, input) {
@@ -1102,7 +1130,7 @@ export const useMios = create<MiosStore>()(
             const byId = new Map(s.tasks.map((t) => [t.id, t]));
             // Task blockers pointing at tasks that are gone are dropped.
             const blockedBy = entry.task.blockedBy.filter((b) => b.kind !== "task" || byId.has(b.taskId));
-            const base: Task = { ...entry.task, blockedBy, runningSince: undefined, updatedAt: at };
+            const base: Task = { ...entry.task, blockedBy, runningSince: undefined, pausedAt: undefined, updatedAt: at };
             // A finished task comes back finished; anything else comes back to Ready (or Blocked).
             // The state change marks it as touched, so a restored repeat day isn't replaced again.
             const restored: Task =

@@ -285,6 +285,23 @@ describe("the same task changed on two devices", () => {
     expect(remoteTask(a.id)?.state).toBe("done");
   });
 
+  it("paused here while renamed there: both kept, and the pause moves with the rest of the status", async () => {
+    await signIn();
+    const a = add("Essay");
+    st().setTaskState(a.id, "running");
+    await settle();
+
+    tick(10);
+    st().pauseTask(a.id);
+    other.edit<Task>("tasks", a.id, (t) => ({ ...t, title: "Essay draft", updatedAt: new Date().toISOString() }));
+    await settle();
+
+    expect(task(a.id)).toMatchObject({ title: "Essay draft", state: "running" });
+    expect(task(a.id)?.pausedAt).toBeDefined();
+    expect(task(a.id)?.runningSince).toBeUndefined();
+    expect(remoteTask(a.id)?.pausedAt).toBeDefined();
+  });
+
   it("blockers added on both devices: both kept", async () => {
     await signIn();
     const a = add("Essay");
