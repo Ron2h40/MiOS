@@ -258,7 +258,7 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
   const task = useMios((st) => st.tasks.find((t) => t.id === id));
   const tasks = useMios((st) => st.tasks);
   const { ready } = useModeTasks(mode);
-  const { setTaskState, updateTask, deleteTask, moveTask, resolveBlocker, removeBlocker } = useMios.getState();
+  const { setTaskState, updateTask, deleteTask, moveTask, moveToTop, resolveBlocker, removeBlocker } = useMios.getState();
   const { policy } = useStage();
   const { close, open } = usePhoneUi.getState();
   const toast = useToast((t) => t.show);
@@ -312,6 +312,7 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
         {task.state !== "blocked" && <ActionButton icon="✓" label="Done" tone="green" onClick={() => move("done")} />}
         {task.state === "ready" && (
           <>
+            <ActionButton icon="⤒" label="Move to top" disabled={pos <= 0} onClick={() => moveToTop(id, { restWaiting: false })} />
             <ActionButton icon="↑" label="Move up" disabled={pos <= 0} onClick={() => moveTask(id, "up", mode)} />
             <ActionButton icon="↓" label="Move down" disabled={pos === section.length - 1} onClick={() => moveTask(id, "down", mode)} />
           </>

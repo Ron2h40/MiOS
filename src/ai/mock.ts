@@ -89,14 +89,12 @@ export const mockResult = <K extends AiKind>(call: AiCall<K>): AiResultMap[K] =>
     }
     case "schedule": {
       const p = (call as AiCall<"schedule">).payload;
-      const start = new Date(call.context.now);
-      start.setMinutes(Math.ceil((start.getMinutes() + 15) / 15) * 15, 0, 0);
-      const slots = p.tasks.map((t) => {
-        const hhmm = `${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
-        start.setMinutes(start.getMinutes() + (t.estimateMinutes ?? p.defaultEstimateMinutes) + 10);
-        return { taskId: t.id, start: hhmm };
-      });
-      return { slots, why: "Back to back from the next quarter hour with 10-minute gaps." } as AiResultMap[K];
+      const ordered = [...p.tasks].sort((a, b) => byDeadline(a.deadline, b.deadline) || a.priority - b.priority);
+      return {
+        order: ordered.map((t) => t.id),
+        reasons: ordered.map((t) => ({ taskId: t.id, why: t.deadline ? "Due sooner than what comes after it." : "No deadline, so it goes after the dated tasks." })),
+        why: "Demo answer: earliest deadline first, then priority.",
+      } as AiResultMap[K];
     }
     case "interrupt": {
       const p = (call as AiCall<"interrupt">).payload;

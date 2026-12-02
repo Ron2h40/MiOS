@@ -61,9 +61,14 @@ export interface ScheduleRequest {
   protectedBlocks: ProtectedBlock[];
   defaultEstimateMinutes: number;
 }
+/**
+ * B2: the AI only suggests the order for today, with a reason per task. MiOS
+ * works out the start times itself (layoutSchedule in core), so every time is
+ * valid: after now, around protected and busy time, before midnight.
+ */
 export interface ScheduleResult {
-  /** Local "HH:MM" start times for today. The client checks them against protected time. */
-  slots: { taskId: string; start: string }[];
+  order: string[];
+  reasons: { taskId: string; why: string }[];
   why: string;
 }
 

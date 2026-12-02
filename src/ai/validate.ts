@@ -46,30 +46,11 @@ export const parsePriority = (raw: unknown, taskIds: readonly string[]): Priorit
   return { order, reasons, why: str(raw.why) || "Ordered by deadline and priority." };
 };
 
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** "9:05", "09:05" or "09:05:00" become "09:05"; anything else is left to fail the check. */
-const toHHMM = (v: unknown): string => {
-  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(str(v, 8));
-  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : str(v, 8);
-};
-
+/** B2: the order for today, like a priority answer. Every task stays in it; the times come from MiOS. */
 export const parseSchedule = (raw: unknown, taskIds: readonly string[]): ScheduleResult | null => {
-  if (!isObj(raw)) return null;
-  const known = new Set(taskIds);
-  const seen = new Set<string>();
-  if (!Array.isArray(raw.slots)) return null;
-  const slots = raw.slots
-    .filter(isObj)
-    .map((s) => ({ taskId: str(s.taskId, 100), start: toHHMM(s.start) }))
-    .filter((s) => known.has(s.taskId) && HHMM.test(s.start) && !seen.has(s.taskId) && seen.add(s.taskId));
-  // No slots at all is a real answer (nothing fits in what's left of today);
-  // slots that were all unusable are not.
-  if (!slots.length && raw.slots.length) return null;
-  return {
-    slots,
-    why: str(raw.why) || (slots.length ? "Laid out around your protected time." : "Nothing fits in the time left today."),
-  };
+  const r = parsePriority(raw, taskIds);
+  if (!r) return null;
+  return { order: r.order, reasons: r.reasons, why: isObj(raw) && str(raw.why) ? r.why : "Earliest deadlines and higher priority first." };
 };
 
 export const parseInterrupt = (raw: unknown): InterruptResult | null => {

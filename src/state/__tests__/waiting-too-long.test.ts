@@ -76,3 +76,30 @@ describe("waiting too long", () => {
     expect(flagged()).not.toContain("Sort the photos");
   });
 });
+
+describe("move to top (the button on every task)", () => {
+  it("puts the task first in its section, counts as your own decision, and leaves its waiting flag alone", () => {
+    const a = st().addTask({ title: "A", mode: "work", priority: 3, deadline: day(5).toISOString() });
+    const b = st().addTask({ title: "B", mode: "work", priority: 3, deadline: day(6).toISOString() });
+    const c = st().addTask({ title: "C", mode: "work", priority: 3, deadline: day(7).toISOString() });
+    const open = st().addTask({ title: "No deadline", mode: "work", priority: 3 });
+    const decisions = () => st().events.filter((e) => e.type === "decision_made" && !e.usedAi).length;
+    const before = decisions();
+
+    st().moveToTop(c.id, { restWaiting: false });
+
+    const queue = readyQueue(st().tasks).map((t) => t.title);
+    expect(queue.filter((t) => t !== "No deadline")).toEqual(["C", "A", "B"]);
+    expect(byId().get(c.id)!.waitingSnoozedUntil).toBeUndefined();
+    expect(decisions()).toBe(before + 1);
+    // The task without a deadline keeps its own section.
+    expect(byId().get(open.id)!.order).toBeGreaterThan(byId().get(c.id)!.order);
+    expect(a.id && b.id).toBeTruthy();
+  });
+
+  it("from a waiting-too-long notice it also rests the flag", () => {
+    const t = st().addTask({ title: "Old", mode: "work", priority: 3 });
+    st().moveToTop(t.id);
+    expect(byId().get(t.id)!.waitingSnoozedUntil).toBeDefined();
+  });
+});

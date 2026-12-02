@@ -73,28 +73,15 @@ describe("validating model output", () => {
     expect(parsePriority("not json", ["a"])).toBeNull();
   });
 
-  it("keeps only well-formed schedule slots", () => {
-    const r = parseSchedule({ slots: [{ taskId: "a", start: "09:30" }, { taskId: "b", start: "25:00" }, { taskId: "x", start: "10:00" }] }, ["a", "b"]);
-    expect(r?.slots).toEqual([{ taskId: "a", start: "09:30" }]);
+  it("keeps the schedule order, drops unknown ids and keeps every task", () => {
+    const r = parseSchedule({ order: ["b", "x", "b"], reasons: [{ taskId: "b", why: "Due first." }, { taskId: "x", why: "?" }], why: "Deadlines first." }, ["a", "b"]);
+    expect(r).toEqual({ order: ["b", "a"], reasons: [{ taskId: "b", why: "Due first." }], why: "Deadlines first." });
   });
 
-  it("accepts a schedule where nothing fits today", () => {
-    const r = parseSchedule({ slots: [], why: "Your sleep block starts soon." }, ["a"]);
-    expect(r).toEqual({ slots: [], why: "Your sleep block starts soon." });
-    expect(parseSchedule({ slots: [] }, ["a"])?.why).toBe("Nothing fits in the time left today.");
-  });
-
-  it("reads times written without a leading zero or with seconds", () => {
-    const r = parseSchedule({ slots: [{ taskId: "a", start: "9:05" }, { taskId: "b", start: "14:30:00" }] }, ["a", "b"]);
-    expect(r?.slots).toEqual([
-      { taskId: "a", start: "09:05" },
-      { taskId: "b", start: "14:30" },
-    ]);
-  });
-
-  it("still rejects a schedule whose slots are all unusable", () => {
-    expect(parseSchedule({ slots: [{ taskId: "x", start: "10:00" }] }, ["a"])).toBeNull();
-    expect(parseSchedule({ why: "no slots field" }, ["a"])).toBeNull();
+  it("rejects a schedule with no usable order", () => {
+    expect(parseSchedule({ order: ["x"] }, ["a"])).toBeNull();
+    expect(parseSchedule({ why: "no order" }, ["a"])).toBeNull();
+    expect(parseSchedule({ order: ["a"] }, ["a"])?.why).toBe("Earliest deadlines and higher priority first.");
   });
 
   it("checks enums and ranges", () => {
@@ -150,16 +137,16 @@ describe("background log (B8)", () => {
 });
 
 describe("prompts", () => {
-  it("gives the schedule draft the local time and keeps it to tonight", () => {
+  it("asks the schedule draft for the order only, with the local time", () => {
     const call = {
       kind: "schedule",
       context: { stage: "child", now: "2026-11-24T06:24:00.000Z", timeZone: "America/Los_Angeles", notes: [] },
       payload: { tasks: [], protectedBlocks: [], defaultEstimateMinutes: 30 },
     } as unknown as AiCall;
     const user = buildPrompt(call).user;
-    expect(user).toContain("It is 22:24 local time now.");
-    expect(user).toContain("before midnight tonight, never tomorrow");
-    expect(user).toContain("return an empty slots list");
+    expect(user).toContain("It is 22:24 local time now");
+    expect(user).toContain("give only the order");
+    expect(user).toContain("Include every task once");
   });
 
   it("tells the model never to write internal codes", () => {

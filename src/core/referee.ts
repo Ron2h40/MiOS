@@ -81,62 +81,55 @@ export const taskProtectedConflicts = (
   );
 };
 
-/** A draft schedule's slot: a task and its local start. `filled` = MiOS placed it because the draft left it out. */
-export interface DraftSlot {
+/** One row of a laid-out draft: when a task starts, or why it has no time. */
+export interface LaidOutSlot {
   taskId: string;
-  start: ISODateTime;
-  filled?: boolean;
+  /** Unset when there's no room left today. */
+  start?: ISODateTime;
+  end?: ISODateTime;
+  /** It would end after its deadline. */
+  late?: boolean;
 }
 
 const SLOT_STEP_MINUTES = 5;
 
 /**
- * B2: complete a draft schedule. Every task the draft left out is placed, in
- * the order given, at the first start (on a 5-minute mark, after now and the
- * draft's own slots) where it fits before midnight without overlapping
- * protected time, busy calendar time or another slot. A task that fits
- * nowhere stays out. The draft's own slots are kept as they are.
+ * B2: start times for today, worked out in code. Tasks go in the order given
+ * (the AI's suggestion), each one as long as its own guess (or the default),
+ * at the first 5-minute mark after the one before it (plus a short gap) where
+ * it doesn't overlap protected time or busy calendar time and ends before
+ * midnight. A task with no room left gets no time; the ones after it still
+ * try (a shorter one may fit). A task that would end after its deadline is
+ * marked late. Same input, same times: no guesswork.
  */
-export const completeDraft = (
-  draft: readonly DraftSlot[],
-  tasks: readonly Pick<Task, "id" | "estimateMinutes">[],
+export const layoutSchedule = (
+  tasks: readonly Pick<Task, "id" | "estimateMinutes" | "deadline">[],
   opts: { now: number; blocks: readonly ProtectedBlock[]; busy?: readonly BusyInterval[]; defaultMinutes: number; gapMinutes?: number },
-): DraftSlot[] => {
-  const minutes = (id: string) => tasks.find((t) => t.id === id)?.estimateMinutes ?? opts.defaultMinutes;
+): LaidOutSlot[] => {
+  const step = SLOT_STEP_MINUTES * MINUTE_MS;
   const gap = (opts.gapMinutes ?? 5) * MINUTE_MS;
-  const taken = draft.map((s) => ({ start: toMs(s.start), end: toMs(s.start) + minutes(s.taskId) * MINUTE_MS }));
   const midnight = (() => {
     const d = new Date(opts.now);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
   })();
-  const step = SLOT_STEP_MINUTES * MINUTE_MS;
-  const out: DraftSlot[] = [...draft];
-  const placed = new Set(draft.map((s) => s.taskId));
-  for (const t of tasks) {
-    if (placed.has(t.id)) continue;
-    const length = minutes(t.id) * MINUTE_MS;
-    // After now, and after the draft's own last slot so its order is kept.
-    const after = Math.max(opts.now, ...draft.map((s) => toMs(s.start)));
-    let start = Math.ceil(after / step) * step;
-    let found: number | null = null;
+  let cursor = Math.ceil(opts.now / step) * step;
+  return tasks.map((t) => {
+    const minutes = t.estimateMinutes ?? opts.defaultMinutes;
+    const length = minutes * MINUTE_MS;
+    let start = cursor;
     while (start + length <= midnight) {
-      const end = start + length;
-      const clash = taken.find((x) => start < x.end + gap && end + gap > x.start);
-      if (clash) {
-        start = Math.ceil((clash.end + gap) / step) * step;
-        continue;
-      }
-      const conflict = findProtectedConflicts(new Date(start).toISOString(), minutes(t.id), opts.blocks, opts.busy)[0];
-      if (conflict) {
-        start = Math.ceil(conflict.end.getTime() / step) * step;
-        continue;
-      }
-      found = start;
-      break;
+      const conflict = findProtectedConflicts(new Date(start).toISOString(), minutes, opts.blocks, opts.busy)[0];
+      if (!conflict) break;
+      start = Math.ceil(Math.max(conflict.end.getTime(), start + step) / step) * step;
     }
-    if (found === null) continue;
-    taken.push({ start: found, end: found + length });
-    out.push({ taskId: t.id, start: new Date(found).toISOString(), filled: true });
-  }
-  return out;
+    if (start + length > midnight) return { taskId: t.id };
+    const end = start + length;
+    cursor = Math.ceil((end + gap) / step) * step;
+    return {
+      taskId: t.id,
+      start: new Date(start).toISOString(),
+      end: new Date(end).toISOString(),
+      ...(t.deadline && end > toMs(t.deadline) ? { late: true } : {}),
+    };
+  });
 };

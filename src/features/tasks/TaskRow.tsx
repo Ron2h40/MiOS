@@ -37,7 +37,7 @@ export function TaskRow({
   starvedDays?: number;
   now: string;
   /** Present for Ready rows: enables manual reordering (A2). */
-  queue?: { first: boolean; last: boolean; move: (dir: "up" | "down") => void };
+  queue?: { first: boolean; last: boolean; move: (dir: "up" | "down") => void; top: () => void };
   handlers: RowHandlers;
 }) {
   const tasks = useMios((st) => st.tasks);
@@ -139,6 +139,9 @@ export function TaskRow({
       <div className={s.actions}>
         {queue && (
           <>
+            <Button variant="icon" disabled={queue.first} onClick={queue.top} aria-label="Move to top" title="Move to top">
+              ⤒
+            </Button>
             <Button variant="icon" disabled={queue.first} onClick={() => queue.move("up")} aria-label="Move up">
               ↑
             </Button>

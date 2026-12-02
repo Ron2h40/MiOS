@@ -70,8 +70,15 @@ const builders: { [K in AiKind]: Builder<K> } = {
     }),
   }),
   schedule: (p, call) => ({
-    user: `Draft today's schedule as start times (24-hour local "HH:MM") for these tasks. It is ${localClock(call)} local time now. Use only times after now and before midnight tonight, never tomorrow. Give every task a start time whenever there is room before midnight; skip a task only when it truly cannot fit. Put earlier deadlines and higher priority (1 is highest) first. Never place a task inside protected time. Leave short gaps. If nothing fits, return an empty slots list and say why in one sentence. Unknown durations take ${p.defaultEstimateMinutes} minutes.\nProtected time: ${json(p.protectedBlocks)}\nTasks: ${json(p.tasks)}`,
-    schema: S.obj({ slots: S.arr(S.obj({ taskId: S.str, start: S.str })), why: S.str }),
+    user: [
+      `Put these tasks in the order to do them today. It is ${localClock(call)} local time now; MiOS will work out the start times itself, so give only the order.`,
+      "Include every task once. Earlier deadlines and higher priority (1 is highest) usually go first; think about how long each takes and what has to happen before its deadline.",
+      "Give a short reason for each task's place, one sentence each, and in `why` one sentence about the plan as a whole.",
+      `Unknown durations take ${p.defaultEstimateMinutes} minutes.`,
+      `Protected time (MiOS keeps tasks out of it): ${json(p.protectedBlocks)}`,
+      `Tasks: ${json(p.tasks)}`,
+    ].join("\n"),
+    schema: S.obj({ order: S.arr(S.str), reasons: S.arr(S.obj({ taskId: S.str, why: S.str })), why: S.str }),
   }),
   interrupt: (p) => ({
     user: `The user is deciding whether to handle an interrupt first. Warn them if it hurts a deadline. Do not tell them what to pick.\nInterrupt: ${json(p.interrupt)} (about ${p.interruptMinutes} minutes)\nWhat it would push back: ${json(p.pushedBack)}`,

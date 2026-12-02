@@ -229,8 +229,11 @@ interface Actions {
   resolveBlocker(taskId: string, blockerId: string): void;
 
   moveTask(id: string, direction: "up" | "down", mode: ModeId): void;
-  /** Put a task first in the queue. Its "waiting too long" flag rests for a few days. */
-  moveToTop(id: string): void;
+  /**
+   * Put a task first in its section of the queue. From a "waiting too long"
+   * notice (`restWaiting`), its flag also rests for a few days.
+   */
+  moveToTop(id: string, opts?: { restWaiting?: boolean }): void;
   /** "Remind me in…" on a task waiting too long: hide its flag for this many days. */
   snoozeWaiting(id: string, days: number): void;
   sortByPriority(mode: ModeId): void;
@@ -665,11 +668,11 @@ export const useMios = create<MiosStore>()(
           pushEvents({ type: "decision_made", usedAi: false, feature: "order" });
         },
 
-        moveToTop(id) {
+        moveToTop(id, { restWaiting = true } = {}) {
           // Ahead of every other task without renumbering the rest.
           const first = Math.min(0, ...get().tasks.map((t) => t.order));
           applyOrder(new Map([[id, first - 1]]));
-          get().snoozeWaiting(id, MOVE_TO_TOP_REST_DAYS);
+          if (restWaiting) get().snoozeWaiting(id, MOVE_TO_TOP_REST_DAYS);
           pushEvents({ type: "decision_made", usedAi: false, feature: "order" });
         },
 

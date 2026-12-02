@@ -26,7 +26,7 @@ export function ModeScreen({ modeId }: { modeId: ModeId }) {
   const { all, running, ready, blocked, done } = useModeTasks(modeId);
   const allTasks = useMios((st) => st.tasks);
   const settings = useMios((st) => st.settings);
-  const { moveTask, sortByPriority, setTaskState, updateTask, loadSample } = useMios.getState();
+  const { moveTask, moveToTop, sortByPriority, setTaskState, updateTask, loadSample } = useMios.getState();
   const toast = useToast((st) => st.show);
   const { policy } = useStage();
 
@@ -72,7 +72,12 @@ export function ModeScreen({ modeId }: { modeId: ModeId }) {
       task={t}
       rank={i + 1}
       starvedDays={starvedById.get(t.id)}
-      queue={{ first: i === 0, last: i === section.length - 1, move: (dir) => moveTask(t.id, dir, modeId) }}
+      queue={{
+        first: i === 0,
+        last: i === section.length - 1,
+        move: (dir) => moveTask(t.id, dir, modeId),
+        top: () => moveToTop(t.id, { restWaiting: false }),
+      }}
       {...rowProps}
     />
   );
