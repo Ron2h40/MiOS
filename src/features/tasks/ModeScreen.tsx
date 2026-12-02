@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { getMode, nextOrder, splitByDeadline, type ModeId, type Task } from "@/core";
+import { wasWorkedOn } from "@/core";
 import { useDeadlocks, useModeLoad, useModeTasks, useNow, useStage, useStarved } from "@/state/hooks";
 import { buildSampleTasks } from "@/state/sampleData";
 import { useMios } from "@/state/store";
@@ -54,7 +55,8 @@ export function ModeScreen({ modeId }: { modeId: ModeId }) {
   const handlers: RowHandlers = {
     // A9: ask for a time guess first if there isn't one yet. At child and teen
     // stage the dialog always opens so AI can give its estimate (B4).
-    onStart: (task) => (task.estimateMinutes && !policy.aiButton ? start(task) : setStarting(task)),
+    // Resuming a task already worked on needs no new guess.
+    onStart: (task) => (wasWorkedOn(task) || (task.estimateMinutes && !policy.aiButton) ? start(task) : setStarting(task)),
     onBlock: setBlocking,
     onEdit: setEditing,
     onSteps: setStepping,

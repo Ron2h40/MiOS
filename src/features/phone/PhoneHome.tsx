@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getMode, minutesBetween, RESOURCE_KEYS, type ModeId, type Task, type Wrap } from "@/core";
+import { wasWorkedOn } from "@/core";
 import { CheckInDialog } from "@/features/calendar/CheckIn";
 import { MedReminders } from "@/features/meds/MedReminders";
 import { RESOURCE_LABEL } from "@/features/resources/DayChart";
@@ -52,7 +53,7 @@ export function PhoneHome({ mode }: { mode: ModeId }) {
     if (!r.ok) toast(r.error, "warn");
   };
   // Guess first: the dialog asks for a time guess (with the AI's second opinion at child and teen stage).
-  const start = (task: Task) => (task.estimateMinutes && !policy.aiButton ? move(task, "running") : setStarting(task));
+  const start = (task: Task) => (wasWorkedOn(task) || (task.estimateMinutes && !policy.aiButton) ? move(task, "running") : setStarting(task));
 
   const openNotice = (n: PhoneNotice) => {
     if (n.kind === "checkin") setCheckIn(true);
@@ -86,7 +87,7 @@ export function PhoneHome({ mode }: { mode: ModeId }) {
             <h2 className={s.nowTitle}>{next.title}</h2>
             <TaskMeta task={next} now={nowMs} />
             <button type="button" className={`${s.bigButton} ${s.btnPrimary}`} onClick={() => start(next)}>
-              ▶ Start
+              {wasWorkedOn(next) ? "▶ Resume" : "▶ Start"}
             </button>
           </section>
         ) : (

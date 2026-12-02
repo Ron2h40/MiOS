@@ -82,6 +82,13 @@ export const resumeTask = (task: Task, now: ISODateTime): Result<Task> => {
 
 export const isPaused = (task: Pick<Task, "state" | "pausedAt">): boolean => task.state === "running" && !!task.pausedAt;
 
+/**
+ * Time has already been spent on it (it was started before, then paused back
+ * to the queue, blocked or reopened): starting it again is resuming, and needs
+ * no new time guess.
+ */
+export const wasWorkedOn = (task: Pick<Task, "actualMinutes">): boolean => task.actualMinutes > 0;
+
 /** A6: the referee's cap on how many tasks may run at once. */
 export const runningCount = (tasks: readonly Task[]): number =>
   tasks.filter((t) => t.state === "running").length;

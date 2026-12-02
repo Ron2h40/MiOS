@@ -12,11 +12,13 @@ import {
   type MedDose,
 } from "@/core";
 import { useMios } from "@/state/store";
+import { Combobox } from "@/ui/Combobox";
 import { Button, Dialog } from "@/ui/primitives";
 import s from "./meds.module.css";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MEDICINE_PRESETS = RESOURCE_PRESETS.filter((p) => p.kind === "medicine");
+const MEDICINE_OPTIONS = MEDICINE_PRESETS.map((p) => ({ value: p.name, icon: p.icon, ...(p.detail ? { detail: p.detail } : {}) }));
 const newId = () => crypto.randomUUID();
 
 type DaysKind = MedDays["kind"];
@@ -103,18 +105,13 @@ export function MedDialog({ med, onClose }: { med?: DailyMed; onClose: () => voi
       <div className={s.form}>
         <label>
           Medicine
-          <input
+          <Combobox
             value={name}
+            onChange={setName}
             maxLength={80}
-            list="mios-medicine-presets"
-            placeholder="e.g. Vitamin D"
-            onChange={(e) => setName(e.target.value)}
+            placeholder="Type a name, e.g. Vitamin D"
+            options={MEDICINE_OPTIONS}
           />
-          <datalist id="mios-medicine-presets">
-            {MEDICINE_PRESETS.map((p) => (
-              <option key={p.id} value={p.name} />
-            ))}
-          </datalist>
           <span className={s.help}>
             {presetMatch
               ? "A MiOS preset: logging it also moves your Focus chart, from its label data."

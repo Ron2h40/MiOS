@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPaused, pauseTask, resumeTask, runningIntervals, runningSpans, transition, type MiosEvent } from "@/core";
+import { isPaused, pauseTask, resumeTask, runningIntervals, runningSpans, transition, wasWorkedOn, type MiosEvent } from "@/core";
 import { makeTask } from "./fixtures";
 
 const at = (h: number, m = 0) => new Date(2026, 11, 2, h, m).toISOString();
@@ -59,5 +59,12 @@ describe("pausing a running task", () => {
     expect(runningIntervals(events, ms(12))).toHaveLength(2);
     // Still paused at the end: nothing counts up to now.
     expect(runningSpans(events.slice(0, 2), ms(12))).toEqual([{ taskId: "t", start: ms(9), end: ms(9, 30) }]);
+  });
+
+  it("a task paused back to the queue offers Resume, not Start, and a fresh one offers Start", () => {
+    const paused = ok(pauseTask(running, at(9, 30)));
+    const back = ok(transition(paused, "ready", at(10)));
+    expect(wasWorkedOn(back)).toBe(true);
+    expect(wasWorkedOn(makeTask({ state: "ready" }))).toBe(false);
   });
 });

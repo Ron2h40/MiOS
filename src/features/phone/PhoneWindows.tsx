@@ -13,6 +13,7 @@ import {
   type Priority,
   type ResourceKey,
 } from "@/core";
+import { wasWorkedOn } from "@/core";
 import { OrderAnswer, ScheduleAnswer, useQueueAi, type QueueAiFeature } from "@/features/ai/QueueAssist";
 import { RESOURCE_LABEL } from "@/features/resources/DayChart";
 import { DeadlockPanel, StarvationPanel } from "@/features/tasks/Panels";
@@ -273,7 +274,7 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
     else close();
   };
   // Guess first, as everywhere else (with the AI's second opinion at child and teen stage).
-  const start = () => (task.estimateMinutes && !policy.aiButton ? move("running") : setDialog("start"));
+  const start = () => (wasWorkedOn(task) || (task.estimateMinutes && !policy.aiButton) ? move("running") : setDialog("start"));
   const { timed, untimed } = splitByDeadline(ready);
   const section = timed.some((t) => t.id === id) ? timed : untimed;
   const pos = section.findIndex((t) => t.id === id);
@@ -314,7 +315,7 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
             <ActionButton icon="↩" label="Back to queue" onClick={() => move("ready")} />
           </>
         )}
-        {task.state === "ready" && <ActionButton icon="▶" label="Start" onClick={start} />}
+        {task.state === "ready" && <ActionButton icon="▶" label={wasWorkedOn(task) ? "Resume" : "Start"} onClick={start} />}
         {task.state !== "blocked" && <ActionButton icon="✓" label="Done" tone="green" onClick={() => move("done")} />}
         {task.state === "ready" && (
           <>

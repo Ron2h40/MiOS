@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { getMode, isBigTask, keepReason, seriesKeyOf, stepsProgress, type KeepReason, type Task } from "@/core";
+import { wasWorkedOn } from "@/core";
 import { StepsList } from "@/features/assist/StepsList";
 import assist from "@/features/assist/assist.module.css";
 import { useMios } from "@/state/store";
@@ -154,7 +155,7 @@ export function TaskRow({
         )}
         {task.state === "ready" && (
           <Button size="sm" variant="success" onClick={() => handlers.onStart(task)}>
-            Start
+            {wasWorkedOn(task) ? "Resume" : "Start"}
           </Button>
         )}
         {task.state === "running" &&

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { minutesBetween, readyQueue } from "@/core";
+import { wasWorkedOn } from "@/core";
 import { StepsList } from "@/features/assist/StepsList";
 import { useHydrated, useNow } from "@/state/hooks";
 import { useMios } from "@/state/store";
@@ -93,7 +94,7 @@ export function FocusView() {
             </span>
             <h1 className={s.title}>{next.title}</h1>
             <Button variant="primary" onClick={() => act(next.id, "running")}>
-              Start
+              {wasWorkedOn(next) ? "Resume" : "Start"}
             </Button>
           </>
         ) : (
