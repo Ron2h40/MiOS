@@ -68,6 +68,8 @@ import {
   type MedLog,
   medDayOf,
   doseLogId,
+  openDoseFor,
+  type MedDose,
   minutesLate,
   cleanSteps,
   reviewAnswered,
@@ -423,6 +425,41 @@ export const useMios = create<MiosStore>()(
             order.has(t.id) ? { ...t, order: order.get(t.id)!, aiPlanned, updatedAt: now() } : t,
           ),
         }));
+
+      /** Add a resource entry, and nothing else (logResource also answers a medicine's dose). */
+      const addEntry = (itemId: string, opts: { at?: ISODateTime; hours?: number } = {}): ResourceEntry => {
+        const entry: ResourceEntry = { id: uid(), itemId, at: notLater(opts.at), ...(opts.hours !== undefined ? { hours: opts.hours } : {}) };
+        set((s) => ({
+          resourceEntries: pruneEntries([...s.resourceEntries, entry], Date.now()).sort((a, b) => a.at.localeCompare(b.at)),
+        }));
+        return entry;
+      };
+
+      /** A scheduled dose taken: its one answer for the day (a shared id, so devices agree). */
+      const answerDose = (med: DailyMed, dose: MedDose, day: string, at: ISODateTime, entryId?: string): MedLog => {
+        const startHour = get().settings.medDayStartHour ?? 0;
+        const log: MedLog = {
+          id: doseLogId(med.id, dose.id, day),
+          medId: med.id,
+          doseId: dose.id,
+          day,
+          at,
+          status: "taken",
+          ...(entryId ? { entryId } : {}),
+          savedAt: now(),
+        };
+        set((s) => ({ medLogs: [...s.medLogs.filter((l) => !(l.medId === med.id && l.doseId === dose.id && l.day === day)), log] }));
+        pushEvents({ type: "med_logged", scheduled: true, lateMinutes: minutesLate(dose.trigger, day, Date.parse(at), get().resourceEntries, startHour) });
+        return log;
+      };
+
+      /** An extra or as-needed dose: it can happen many times a day. */
+      const extraDose = (med: DailyMed, day: string, at: ISODateTime, entryId?: string): MedLog => {
+        const log: MedLog = { id: uid(), medId: med.id, day, at, status: "taken", ...(entryId ? { entryId } : {}), savedAt: now() };
+        set((s) => ({ medLogs: [...s.medLogs, log] }));
+        pushEvents({ type: "med_logged", scheduled: false, lateMinutes: null });
+        return log;
+      };
 
       const queueFor = (mode: ModeId) =>
         readyQueue(mode === "general" ? get().tasks : get().tasks.filter((t) => t.mode === mode));
@@ -913,10 +950,12 @@ export const useMios = create<MiosStore>()(
         },
 
         logResource(itemId, opts = {}) {
-          const entry: ResourceEntry = { id: uid(), itemId, at: notLater(opts.at), ...(opts.hours !== undefined ? { hours: opts.hours } : {}) };
-          set((s) => ({
-            resourceEntries: pruneEntries([...s.resourceEntries, entry], Date.now()).sort((a, b) => a.at.localeCompare(b.at)),
-          }));
+          const entry = addEntry(itemId, opts);
+          // A daily medicine that is this preset: logging it here answers its dose, so the reminder goes away.
+          const startHour = get().settings.medDayStartHour ?? 0;
+          const day = medDayOf(Date.parse(entry.at), startHour);
+          const med = get().meds.find((m) => m.presetId === itemId && !m.removedAt && openDoseFor(m, day, get().medLogs, startHour));
+          if (med) answerDose(med, openDoseFor(med, day, get().medLogs, startHour)!, day, entry.at, entry.id);
           return entry;
         },
 
@@ -953,26 +992,13 @@ export const useMios = create<MiosStore>()(
           if (!med) return null;
           const startHour = get().settings.medDayStartHour ?? 0;
           const takenAt = notLater(at);
-          // A reminder answers today's dose; an extra dose counts for the day it was taken.
+          // A reminder answers today's dose; otherwise the dose counts for the day it was taken.
           const day = medDayOf(doseId ? Date.now() : Date.parse(takenAt), startHour);
-          const dose = doseId ? med.doses.find((d) => d.id === doseId) : undefined;
+          // Without a dose (Log a dose, Taken earlier): it answers that day's open dose first, and is extra only after.
+          const dose = doseId ? med.doses.find((d) => d.id === doseId) : openDoseFor(med, day, get().medLogs, startHour);
           // A preset medicine also moves the charts, like logging it in Resources.
-          const entry = med.presetId ? get().logResource(med.presetId, { at: takenAt }) : undefined;
-          const log: MedLog = {
-            // An extra or as-needed dose can happen many times a day; a scheduled one has one answer.
-            id: dose ? doseLogId(medId, dose.id, day) : uid(),
-            medId,
-            ...(dose ? { doseId: dose.id } : {}),
-            day,
-            at: takenAt,
-            status: "taken",
-            ...(entry ? { entryId: entry.id } : {}),
-            savedAt: now(),
-          };
-          set((s) => ({ medLogs: [...s.medLogs.filter((l) => !(dose && l.medId === medId && l.doseId === dose.id && l.day === day)), log] }));
-          const late = dose ? minutesLate(dose.trigger, day, Date.parse(takenAt), get().resourceEntries, startHour) : null;
-          pushEvents({ type: "med_logged", scheduled: !!dose, lateMinutes: late });
-          return log;
+          const entry = med.presetId ? addEntry(med.presetId, { at: takenAt }) : undefined;
+          return dose ? answerDose(med, dose, day, takenAt, entry?.id) : extraDose(med, day, takenAt, entry?.id);
         },
 
         dismissDose(medId, doseId) {
@@ -1001,7 +1027,11 @@ export const useMios = create<MiosStore>()(
         },
 
         removeResource(entryId) {
-          set((s) => ({ resourceEntries: s.resourceEntries.filter((e) => e.id !== entryId) }));
+          // A medicine removed here takes its dose answer with it, so the reminder comes back.
+          set((s) => ({
+            resourceEntries: s.resourceEntries.filter((e) => e.id !== entryId),
+            medLogs: s.medLogs.filter((l) => l.entryId !== entryId),
+          }));
         },
 
         setTolerance(itemId, tolerance) {

@@ -194,6 +194,17 @@ const logFor = (logs: readonly MedLog[], medId: string, doseId: string, day: str
   return found;
 };
 
+/**
+ * The scheduled dose that a dose logged on `day` answers: the first one with
+ * no "taken" answer yet (a dismissed one can still be taken). Undefined when
+ * every dose that day is taken, or the medicine has no reminders that day:
+ * then it's an extra dose.
+ */
+export const openDoseFor = (med: DailyMed, day: string, logs: readonly MedLog[], startHour = 0): MedDose | undefined => {
+  if (!med.remind || !scheduledOn(med, day, startHour)) return undefined;
+  return med.doses.find((d) => logFor(logs, med.id, d.id, day)?.status !== "taken");
+};
+
 export const doseState = (
   med: DailyMed,
   dose: MedDose,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { dayMark, describeMed, lastDays, type DailyMed, type DayMark } from "@/core";
+import { dayMark, describeMed, lastDays, openDoseFor, type DailyMed, type DayMark } from "@/core";
 import { useMios } from "@/state/store";
 import { Button, Card, Empty } from "@/ui/primitives";
 import { fromLocalInput, toLocalInput } from "@/ui/format";
@@ -110,7 +110,7 @@ function MedRow({ med, now, onEdit }: { med: DailyMed; now: number; onEdit?: () 
         {!med.removedAt && (
           <span className={s.medActions}>
             <Button size="sm" onClick={() => logExtra()}>
-              {med.remind ? "Log an extra dose" : "Log a dose"}
+              {openDoseFor(med, days[days.length - 1], logs, startHour) ? "Log today's dose" : med.remind ? "Log an extra dose" : "Log a dose"}
             </Button>
             <Button size="sm" variant="plain" onClick={() => setEarlier(toLocalInput(new Date(Date.now() - 30 * 60_000).toISOString()))}>
               Taken earlier…

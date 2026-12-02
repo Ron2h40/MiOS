@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { todaysReminders } from "@/core";
+import { dayMark, medDayOf, todaysReminders } from "@/core";
 import { describeEvent, isB8Trigger } from "@/ai/backgroundLog";
 import { exportSnapshot, useMios } from "../store";
 import { MIOS_COLLECTIONS } from "../syncCollections";
@@ -62,7 +62,8 @@ describe("daily medicines in the store", () => {
     const typed = addVitaminD();
     st().takeDose(typed.id);
     expect(st().resourceEntries).toHaveLength(0);
-    expect(st().events.at(-1)).toMatchObject({ scheduled: false, lateMinutes: null });
+    // It answers today's 8:00 dose, taken before it was due.
+    expect(st().events.at(-1)).toMatchObject({ scheduled: true, lateMinutes: 0 });
   });
 
   it("removing stops reminders but keeps the history; pausing can be undone", () => {
@@ -103,5 +104,65 @@ describe("daily medicines in the store", () => {
     st().importData(json);
     expect(st().meds.map((m) => m.name)).toEqual(["Vitamin D"]);
     expect(st().medLogs).toHaveLength(1);
+  });
+});
+
+describe("a dose logged without its reminder", () => {
+  const reminderState = () => todaysReminders(st().meds, st().medLogs, st().resourceEntries, Date.now())[0].state.kind;
+  const todayMark = (medId: string) => {
+    const med = st().meds.find((m) => m.id === medId)!;
+    return dayMark(med, medDayOf(Date.now()), st().medLogs, st().resourceEntries, Date.now()).kind;
+  };
+
+  it("from the Medicines card, it answers today's dose: the reminder goes and today's square fills", () => {
+    const med = addVitaminD();
+    vi.setSystemTime(at(8, 40));
+    const log = st().takeDose(med.id)!;
+    expect(log.doseId).toBe("am");
+    expect(reminderState()).toBe("taken");
+    expect(todayMark(med.id)).toBe("all");
+    expect(st().events.filter((e) => e.type === "med_logged").at(-1)).toMatchObject({ scheduled: true, lateMinutes: 40 });
+  });
+
+  it("taken earlier, before it was due, still answers it", () => {
+    const med = addVitaminD();
+    vi.setSystemTime(at(9));
+    st().takeDose(med.id, undefined, at(7, 45).toISOString());
+    expect(reminderState()).toBe("taken");
+  });
+
+  it("once every dose is taken, the next one is an extra dose", () => {
+    const med = addVitaminD();
+    vi.setSystemTime(at(8, 40));
+    st().takeDose(med.id);
+    const extra = st().takeDose(med.id)!;
+    expect(extra.doseId).toBeUndefined();
+    expect(st().medLogs).toHaveLength(2);
+  });
+
+  it("logging the same medicine in Resources answers the dose, and removing that log brings the reminder back", () => {
+    const med = st().addMed({ name: "Ritalin", presetId: "methylphenidate-ir", doses: [{ id: "am", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    vi.setSystemTime(at(8, 20));
+    const entry = st().logResource("methylphenidate-ir");
+    expect(reminderState()).toBe("taken");
+    expect(st().medLogs[0]).toMatchObject({ medId: med.id, doseId: "am", entryId: entry.id });
+    // Only one chart entry: the medicine log points at the one from Resources.
+    expect(st().resourceEntries.filter((e) => e.itemId === "methylphenidate-ir")).toHaveLength(1);
+    st().removeResource(entry.id);
+    expect(reminderState()).toBe("due");
+  });
+
+  it("logging it from Daily medicines doesn't answer it twice or add two chart entries", () => {
+    const med = st().addMed({ name: "Ritalin", presetId: "methylphenidate-ir", doses: [{ id: "am", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    vi.setSystemTime(at(8, 20));
+    st().takeDose(med.id, "am");
+    expect(st().medLogs).toHaveLength(1);
+    expect(st().resourceEntries).toHaveLength(1);
+  });
+
+  it("a medicine without reminders just logs a dose, as before", () => {
+    const med = st().addMed({ name: "Allergy", doses: [{ id: "x", trigger: { kind: "anytime" } }], days: { kind: "daily" }, remind: false });
+    vi.setSystemTime(at(10));
+    expect(st().takeDose(med.id)!.doseId).toBeUndefined();
   });
 });
