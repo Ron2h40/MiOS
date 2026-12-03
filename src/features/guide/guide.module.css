@@ -98,10 +98,14 @@
   height: min(70dvh, 560px);
 }
 
-/* Keyboard open on a phone: the panel sits just above it and fits the space you can see. */
+/* Keyboard open on a phone: the panel fits the space you can see and ends just above the keyboard.
+   Placed from the top of the visible area: browsers disagree on whether "bottom" of the screen is
+   behind the keyboard or above it, but the visible area's top and height are the same everywhere. */
 :global(html[data-keyboard]) .phone .panel {
-  bottom: calc(var(--keyboard, 0px) + 8px);
-  height: min(560px, calc(var(--vvh, 100dvh) - 16px));
+  --panel-h: min(560px, calc(var(--vvh, 100dvh) - 16px));
+  top: calc(var(--vv-top, 0px) + var(--vvh, 100dvh) - 8px - var(--panel-h));
+  bottom: auto;
+  height: var(--panel-h);
 }
 
 :global(html[data-keyboard]) .phone > .fab,

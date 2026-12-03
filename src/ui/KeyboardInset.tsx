@@ -9,7 +9,7 @@ const OPEN_PX = 120;
  * Follows the on-screen keyboard on phones, so MiOS fits above it like an app
  * instead of the browser sliding the whole page up. Sets on <html>:
  * - `--vvh`: the height you can see (above the keyboard);
- * - `--keyboard`: how much of the page's bottom the keyboard covers;
+ * - `--vv-top`: how far the visible area starts below the page's top (the browser's pan);
  * - `data-keyboard`: present while the keyboard is open.
  * The phone layout uses them to shrink to the visible height, hide the tabs
  * and keep floating panels above the keyboard. Renders nothing.
@@ -28,7 +28,7 @@ export function KeyboardInset() {
         const zoomed = vv.scale > 1.01;
         const open = !zoomed && window.innerHeight - vv.height > OPEN_PX;
         root.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
-        root.style.setProperty("--keyboard", `${open ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0}px`);
+        root.style.setProperty("--vv-top", `${Math.round(vv.offsetTop)}px`);
         if (open !== root.hasAttribute("data-keyboard")) root.toggleAttribute("data-keyboard", open);
         // The browser slid the page up to show the field. The layout now fits above the keyboard, so slide it back.
         if (open && vv.offsetTop > 0) window.scrollTo(0, 0);
@@ -44,7 +44,7 @@ export function KeyboardInset() {
       vv.removeEventListener("scroll", update);
       root.removeAttribute("data-keyboard");
       root.style.removeProperty("--vvh");
-      root.style.removeProperty("--keyboard");
+      root.style.removeProperty("--vv-top");
     };
   }, []);
 
