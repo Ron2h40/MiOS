@@ -12,6 +12,7 @@ import { TimeCheckRuntime } from "@/features/assist/TimeTaken";
 import { CalendarRuntime } from "@/features/calendar/CheckIn";
 import { GoogleRuntime } from "@/features/calendar/GoogleSync";
 import { GuideFloater } from "@/features/guide/GuideFloater";
+import { KeyboardInset } from "@/ui/KeyboardInset";
 import { useHydrated } from "@/state/hooks";
 import { Toaster } from "@/ui/toast";
 import { PhoneHome } from "./PhoneHome";
@@ -61,6 +62,7 @@ export function PhoneShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={s.screen}>
+      <KeyboardInset />
       {mode ? (
         <Tabs mode={mode}>{children}</Tabs>
       ) : (

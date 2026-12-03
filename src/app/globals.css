@@ -138,6 +138,15 @@ textarea {
   transition: border-color 120ms, background 120ms;
 }
 
+/* iPhone and iPad zoom into any text field under 16px when it's tapped, sliding the page around. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
 input:focus,
 select:focus,
 textarea:focus {

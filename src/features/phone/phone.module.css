@@ -12,6 +12,15 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Keyboard open (KeyboardInset): fit the screen above it, like an app, and put the tabs away. */
+:global(html[data-keyboard]) .screen {
+  height: var(--vvh, 100dvh);
+}
+
+:global(html[data-keyboard]) .tabs {
+  display: none;
+}
+
 /* Zero-weight defaults, so MiOS's own buttons (reused inside) keep their look. */
 :where(.screen button) {
   font: inherit;

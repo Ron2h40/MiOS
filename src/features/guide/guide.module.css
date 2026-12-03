@@ -98,6 +98,17 @@
   height: min(70dvh, 560px);
 }
 
+/* Keyboard open on a phone: the panel sits just above it and fits the space you can see. */
+:global(html[data-keyboard]) .phone .panel {
+  bottom: calc(var(--keyboard, 0px) + 8px);
+  height: min(560px, calc(var(--vvh, 100dvh) - 16px));
+}
+
+:global(html[data-keyboard]) .phone > .fab,
+:global(html[data-keyboard]) .phone > .note {
+  display: none;
+}
+
 .head {
   display: flex;
   justify-content: space-between;
