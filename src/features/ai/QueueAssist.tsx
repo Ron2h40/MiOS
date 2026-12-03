@@ -25,6 +25,14 @@ const todayAt = (hhmm: string): string => {
   return d.toISOString();
 };
 
+/** A task's start time before this draft, when it differs from the draft's ("" = none to show). */
+const earlierPlan = (scheduledStart: string | undefined, hhmm: string): string => {
+  if (!scheduledStart) return "";
+  const at = Date.parse(scheduledStart);
+  if (/^\d\d:\d\d$/.test(hhmm) && Math.abs(at - Date.parse(todayAt(hhmm))) < MINUTE_MS) return "";
+  return `Was planned for ${formatTime(scheduledStart)}${at < Date.now() ? " (already past)" : ""}`;
+};
+
 export type QueueAiFeature = "order" | "schedule";
 
 /**
@@ -257,7 +265,8 @@ export function ScheduleAnswer({ ai, onClose, onDecided }: { ai: QueueAi; onClos
                     )}
                     {late && task?.deadline && <span className={s.sub}>Would end after its deadline ({formatTime(task.deadline)})</span>}
                     {reasons.get(x.taskId) && <span className={s.sub}>{reasons.get(x.taskId)}</span>}
-                    {!problem && task?.scheduledStart && <span className={s.sub}>Currently {formatTime(task.scheduledStart)}</span>}
+                    {/* The task's start time before this draft (set by hand or by an earlier draft), not the time now. */}
+                    {!problem && earlierPlan(task?.scheduledStart, hhmm) && <span className={s.sub}>{earlierPlan(task?.scheduledStart, hhmm)}</span>}
                   </span>
                   <input
                     type="time"

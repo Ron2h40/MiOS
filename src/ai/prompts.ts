@@ -49,24 +49,38 @@ const localClock = (call: AiCall): string => {
 
 /**
  * A time as the user's local "Tue 1 Dec 21:00", so the model never converts
- * from UTC itself. The date keeps a deadline next week apart from this week's.
+ * from UTC itself. The date keeps a deadline next week apart from this week's;
+ * a time in another year than now also gets its year ("Mon 4 Jan 2027 09:00").
  */
 const localWhen = (call: AiCall, when: string): string => {
   const at = new Date(when);
   if (Number.isNaN(at.getTime())) return when;
-  const parts = (timeZone?: string) =>
+  const parts = (d: Date, timeZone?: string) =>
     Object.fromEntries(
-      new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone })
-        .formatToParts(at)
+      new Intl.DateTimeFormat("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone,
+      })
+        .formatToParts(d)
         .map((p) => [p.type, p.value]),
     );
-  let p: Record<string, string>;
-  try {
-    p = parts(call.context.timeZone);
-  } catch {
-    p = parts();
-  }
-  return `${p.weekday} ${p.day} ${p.month} ${p.hour}:${p.minute}`;
+  const zoned = (d: Date) => {
+    try {
+      return parts(d, call.context.timeZone);
+    } catch {
+      return parts(d);
+    }
+  };
+  const p = zoned(at);
+  const now = new Date(call.context.now);
+  const otherYear = !Number.isNaN(now.getTime()) && zoned(now).year !== p.year;
+  return `${p.weekday} ${p.day} ${p.month}${otherYear ? ` ${p.year}` : ""} ${p.hour}:${p.minute}`;
 };
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;

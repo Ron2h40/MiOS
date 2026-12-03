@@ -175,6 +175,11 @@ describe("prompts", () => {
     expect(user).toContain("Now: Thu 3 Dec 13:18, the user's local time.");
     expect(system).toContain("never convert them or name a time zone");
     expect(user).toContain('"at":"Thu 3 Dec 09:00"');
+    const nextYear = buildPrompt({
+      ...call,
+      payload: { triggers: [], recentEvents: [{ type: "task_created", at: "2027-01-04T17:00:00.000Z" }], tasks: [], previousSummary: "" },
+    } as unknown as AiCall).user;
+    expect(nextYear).toContain('"at":"Mon 4 Jan 2027 09:00"');
     expect(system + user).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 
