@@ -1,8 +1,10 @@
 rules_version = '2';
 
 // MiOS sync. Each person's data lives under users/{uid}/{collection}/{item},
-// and only that person can read or write it, once their email is verified
-// (Google accounts count as verified). Everything else is closed.
+// and only that person can read or write it, once their email is verified.
+// An account with Google linked counts as verified, however it signed in this
+// time (Google, or a password added to the Google account). Everything else
+// is closed.
 //
 // The collection names must match SYNCED_COLLECTIONS in
 // src/state/syncCollections.ts. Paste this file into the Firebase console:
@@ -14,7 +16,8 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.uid == uid
         && (request.auth.token.email_verified == true
-            || request.auth.token.firebase.sign_in_provider == 'google.com');
+            || request.auth.token.firebase.sign_in_provider == 'google.com'
+            || 'google.com' in request.auth.token.firebase.identities);
     }
 
     function knownCollection(name) {

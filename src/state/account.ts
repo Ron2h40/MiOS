@@ -30,6 +30,8 @@ interface AccountState {
   /** First sign-in on a browser that already has data, when the account has data too. */
   choice?: { localTasks: number; remoteTasks: number };
   lastSyncedAt?: string;
+  /** Syncing this account on this browser for the first time: its data is on its way. */
+  firstSync?: boolean;
 }
 
 export const useAccount = create<AccountState>()(() => ({ status: "loading", account: null, phase: "off" }));
@@ -278,7 +280,7 @@ const start = async (uid: string): Promise<void> => {
   stop();
   const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false };
   session = s;
-  set({ phase: "starting", message: undefined, choice: undefined });
+  set({ phase: "starting", message: undefined, choice: undefined, firstSync: !loadSaved(uid) });
   try {
     const remote = new Map<string, Map<string, string>>();
     let firstRefusal: unknown;
@@ -352,6 +354,7 @@ const start = async (uid: string): Promise<void> => {
       }
     }
     saveBase(uid, s.base, s.text);
+    set({ firstSync: false });
     syncedState(s);
 
     for (const side of SIDES) {

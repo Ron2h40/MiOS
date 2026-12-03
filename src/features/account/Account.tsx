@@ -15,7 +15,7 @@ import s from "./account.module.css";
 export function AccountRuntime() {
   useEffect(() => startAccountWatch(), []);
   const choice = useAccount((st) => st.choice);
-  if (!choice) return null;
+  if (!choice) return <SyncProgress />;
   return (
     <Dialog
       open
@@ -38,6 +38,37 @@ export function AccountRuntime() {
         them with your account&apos;s?
       </p>
     </Dialog>
+  );
+}
+
+/** Wait this long before showing the syncing pill, so a quick sync doesn't flash it. */
+const SHOW_AFTER_MS = 400;
+
+/**
+ * A small pill at the top while MiOS gets the account's data (opening the
+ * app, signing in), so old or empty data on screen isn't mistaken for the
+ * real thing.
+ */
+function SyncProgress() {
+  const starting = useAccount((st) => st.phase === "starting");
+  const firstSync = useAccount((st) => !!st.firstSync);
+  const [shown, setShown] = useState(false);
+
+  useEffect(() => {
+    if (!starting) return;
+    const t = setTimeout(() => setShown(true), SHOW_AFTER_MS);
+    return () => {
+      clearTimeout(t);
+      setShown(false);
+    };
+  }, [starting]);
+
+  if (!starting || !shown) return null;
+  return (
+    <div className={s.syncPill} role="status">
+      <span className={s.spinner} aria-hidden />
+      {firstSync ? "Getting your tasks from your account…" : "Syncing your data…"}
+    </div>
   );
 }
 

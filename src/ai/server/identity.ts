@@ -26,8 +26,10 @@ export const verifyIdToken = async (token: string): Promise<Caller | null> => {
       algorithms: ["RS256"],
     });
     if (typeof payload.sub !== "string" || !payload.sub) return null;
-    const provider = (payload.firebase as { sign_in_provider?: string } | undefined)?.sign_in_provider;
-    return { uid: payload.sub, verified: payload.email_verified === true || provider === "google.com" };
+    const firebase = payload.firebase as { sign_in_provider?: string; identities?: Record<string, unknown> } | undefined;
+    // Google linked counts as verified, also when signing in with a password added to that Google account.
+    const google = firebase?.sign_in_provider === "google.com" || !!firebase?.identities?.["google.com"];
+    return { uid: payload.sub, verified: payload.email_verified === true || google };
   } catch {
     return null;
   }
