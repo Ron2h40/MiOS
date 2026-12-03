@@ -2,7 +2,9 @@
 
 import {
   collection,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDocsFromServer,
   onSnapshot,
   serverTimestamp,
@@ -46,6 +48,25 @@ export const writeAll = async (uid: string, name: string, changes: ReadonlyMap<s
     await batch.commit();
   }
 };
+
+/**
+ * Drop and reopen the connection to the server. Live listeners pick up where
+ * they left off (only what changed since is sent), and unsaved writes stay
+ * queued. Used when the page comes back after the browser may have silently
+ * cut the connection.
+ */
+let reconnecting: Promise<void> | null = null;
+export const reconnect = (): Promise<void> =>
+  (reconnecting ??= (async () => {
+    try {
+      await disableNetwork(firestore());
+      await enableNetwork(firestore());
+    } catch {
+      // Already reconnecting or offline: Firestore retries on its own.
+    } finally {
+      reconnecting = null;
+    }
+  })());
 
 export const isDenied = (e: unknown): boolean => (e as { code?: string })?.code === "permission-denied";
 

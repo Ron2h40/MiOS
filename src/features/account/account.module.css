@@ -85,6 +85,20 @@
   margin-left: 6px;
 }
 
+/* Settings → Account: its buttons side by side, wrapping on narrow screens. */
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Under Continue with Google, in Chrome on iPhone and iPad only. */
+.chromeNote {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
 .fine {
   margin-top: var(--space-3);
   color: var(--text-tertiary);

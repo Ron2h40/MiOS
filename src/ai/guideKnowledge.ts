@@ -66,7 +66,7 @@ CALENDARS
 - Google Calendar (Calendar page → Calendars card): connect one or more Google accounts (more than one needs a MiOS account), tick which calendars to read, and choose whether MiOS tasks go to a "MiOS" calendar in one account or stay out of Google. MiOS never changes your own events. Any calendar or whole account can be hidden. Google Calendar is invite-only while Google reviews MiOS.
 
 ACCOUNTS AND DATA
-- Guests keep everything in this browser. A free account (Google, or email and password) syncs your data across devices. Changes made on two devices are merged.
+- Guests keep everything in this browser. A free account (Google, or email and password) syncs your data across devices. Changes made on two devices are merged. A Google account can also get a password (Settings → Account → Add a password), to sign in with email instead; in Chrome on iPhone and iPad, Google sign-in also switches Chrome's own account, and a password avoids that.
 - Settings: export your data as a file, import it, or erase everything. "Delete my account" is in Settings, under your account.
 - Privacy: tasks and activity go to Google Gemini when AI is used (child and teen stage); nothing at adult stage.
 `;

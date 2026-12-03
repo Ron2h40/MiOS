@@ -7,7 +7,7 @@ import { firebaseConfigured } from "@/integrations/firebase/client";
 import { forgetGoogleToken } from "@/integrations/google/client";
 import { revokePass } from "@/integrations/google/renew";
 import { hashOf, reconcile, type Base } from "@/integrations/firebase/reconcile";
-import { deleteAll, isDenied, listen, readAll, writeAll, type RemoteChange } from "@/integrations/firebase/remote";
+import { deleteAll, isDenied, listen, readAll, reconnect, writeAll, type RemoteChange } from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
 import { googleAccounts, useMios, type MiosData } from "./store";
 import { AI_COLLECTIONS, MIOS_COLLECTIONS, SYNCED_COLLECTIONS, type AiData, type Collection } from "./syncCollections";
@@ -122,6 +122,8 @@ let session: Session | null = null;
 let decide: ((keepLocal: boolean) => void) | null = null;
 
 const SAVE_DELAY_MS = 800;
+/** Hidden at least this long: reconnect when the page is shown again. */
+const RECONNECT_AFTER_MS = 30_000;
 
 const baseOf = (s: Session, name: string) => {
   let b = s.base.get(name);
@@ -280,17 +282,16 @@ const start = async (uid: string): Promise<void> => {
   try {
     const remote = new Map<string, Map<string, string>>();
     let firstRefusal: unknown;
-    for (const side of SIDES) {
-      for (const c of side.collections) {
-        try {
-          remote.set(c.name, await readAll(uid, c.name));
-        } catch (e) {
-          if (!isDenied(e)) throw e;
-          s.blocked.add(c.name);
-          firstRefusal ??= e;
-        }
-      }
-    }
+    // Every collection at once: one after another took a round trip each, and a slow connection
+    // (an iPad on Wi-Fi) left the old tasks on screen for a long time.
+    const names = SIDES.flatMap((side) => side.collections.map((c) => c.name));
+    const reads = await Promise.allSettled(names.map((name) => readAll(uid, name)));
+    reads.forEach((r, i) => {
+      if (r.status === "fulfilled") return void remote.set(names[i], r.value);
+      if (!isDenied(r.reason)) throw r.reason;
+      s.blocked.add(names[i]);
+      firstRefusal ??= r.reason;
+    });
     // Refused everywhere: the account itself isn't allowed (e.g. email not verified).
     if (!remote.size && firstRefusal) throw firstRefusal;
     if (s.stopped) return;
@@ -367,9 +368,26 @@ const start = async (uid: string): Promise<void> => {
         );
       }
     }
-    const onHide = () => document.visibilityState === "hidden" && void flush(s);
-    document.addEventListener("visibilitychange", onHide);
-    s.stops.push(() => document.removeEventListener("visibilitychange", onHide));
+    // Leaving: save now. Coming back after a while (a tablet that slept, a tab left in the background):
+    // the browser may have dropped the live connection without saying so, so reconnect right away
+    // and catch up on what changed elsewhere, instead of showing the old tasks until it notices.
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        void flush(s);
+      } else if (hiddenAt && Date.now() - hiddenAt >= RECONNECT_AFTER_MS) {
+        hiddenAt = 0;
+        void reconnect();
+      }
+    };
+    const onOnline = () => void reconnect();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    s.stops.push(() => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+    });
   } catch (e) {
     if (!s.stopped) set({ phase: "error", message: syncMessage(e) });
   }

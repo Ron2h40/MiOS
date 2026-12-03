@@ -129,7 +129,7 @@ beforeEach(() => {
   google.hooks.onCreate = null;
   google.hooks.getError = null;
   st().reset();
-  useAccount.setState({ status: "signed-in", account: { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "google" } });
+  useAccount.setState({ status: "signed-in", account: { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "google", hasPassword: false } });
   useGoogleRuntime.setState({ phase: "idle", message: undefined, lastResult: undefined });
 
   google.add(ME, [{ id: ME, summary: ME, primary: true }, { id: "family", summary: "Family" }], {

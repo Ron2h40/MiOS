@@ -3,7 +3,7 @@ import { checkBeforeSignOut, useAccount } from "../account";
 import { useMios } from "../store";
 
 const st = () => useMios.getState();
-const account = (verified: boolean) => ({ uid: "u1", email: "a@b.c", name: null, verified, provider: "password" as const });
+const account = (verified: boolean) => ({ uid: "u1", email: "a@b.c", name: null, verified, provider: "password" as const, hasPassword: true });
 
 beforeEach(() => {
   st().reset();

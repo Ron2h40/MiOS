@@ -18,6 +18,7 @@ const BASE_RULES = [
   "Facts over flattery: only praise something the data shows.",
   "No medical advice.",
   "Name app features in plain words. Never write internal codes or IDs such as B4.",
+  "Every time you are given is already the user's local time. Write times as given (for example 17:00); never convert them or name a time zone.",
   "Reply with only one JSON object that matches the schema.",
 ].join("\n");
 
@@ -28,7 +29,7 @@ const stageRule = (stage: AiCall["context"]["stage"]) =>
 
 const contextBlock = (call: AiCall) =>
   [
-    `Now: ${call.context.now} (time zone ${call.context.timeZone}).`,
+    `Now: ${localWhen(call, call.context.now)}, the user's local time.`,
     call.context.notes.length ? `What MiOS has learned about this user:\n- ${call.context.notes.join("\n- ")}` : "",
   ]
     .filter(Boolean)
@@ -46,26 +47,37 @@ const localClock = (call: AiCall): string => {
   }
 };
 
-/** An ISO time as the user's local "Tue 21:00", so the model doesn't misread UTC as another day. */
-const localWhen = (call: AiCall, iso: string): string => {
-  try {
-    return new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: call.context.timeZone }).format(
-      new Date(iso),
+/**
+ * A time as the user's local "Tue 1 Dec 21:00", so the model never converts
+ * from UTC itself. The date keeps a deadline next week apart from this week's.
+ */
+const localWhen = (call: AiCall, when: string): string => {
+  const at = new Date(when);
+  if (Number.isNaN(at.getTime())) return when;
+  const parts = (timeZone?: string) =>
+    Object.fromEntries(
+      new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone })
+        .formatToParts(at)
+        .map((p) => [p.type, p.value]),
     );
+  let p: Record<string, string>;
+  try {
+    p = parts(call.context.timeZone);
   } catch {
-    return iso;
+    p = parts();
   }
+  return `${p.weekday} ${p.day} ${p.month} ${p.hour}:${p.minute}`;
 };
 
-/** Tasks with their deadlines and planned starts in local time, plus today's weekday to read them against. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** JSON with every ISO time in it turned into the user's local time. */
+const localJson = (call: AiCall, v: unknown): string =>
+  JSON.stringify(v, (_key, value: unknown) => (typeof value === "string" && ISO_TIME.test(value) ? localWhen(call, value) : value));
+
+/** Tasks with their deadlines and planned starts in local time, plus today's date to read them against. */
 const localTasks = (call: AiCall, tasks: readonly { deadline?: string; scheduledStart?: string }[]) =>
-  `Today is ${localWhen(call, call.context.now).split(" ")[0]}; deadlines and planned starts are local times.\nTasks: ${json(
-    tasks.map((t) => ({
-      ...t,
-      ...(t.deadline ? { deadline: localWhen(call, t.deadline) } : {}),
-      ...(t.scheduledStart ? { scheduledStart: localWhen(call, t.scheduledStart) } : {}),
-    })),
-  )}`;
+  `Today is ${localWhen(call, call.context.now).split(" ").slice(0, 3).join(" ")}; deadlines and planned starts are local times.\nTasks: ${localJson(call, tasks)}`;
 
 const S = {
   str: { type: "string" },
@@ -101,16 +113,16 @@ const builders: { [K in AiKind]: Builder<K> } = {
     ].join("\n"),
     schema: S.obj({ order: S.arr(S.str), reasons: S.arr(S.obj({ taskId: S.str, why: S.str })), why: S.str }),
   }),
-  interrupt: (p) => ({
-    user: `The user is deciding whether to handle an interrupt first. Warn them if it hurts a deadline. Do not tell them what to pick.\nInterrupt: ${json(p.interrupt)} (about ${p.interruptMinutes} minutes)\nWhat it would push back: ${json(p.pushedBack)}`,
+  interrupt: (p, call) => ({
+    user: `The user is deciding whether to handle an interrupt first. Warn them if it hurts a deadline. Do not tell them what to pick.\nInterrupt: ${localJson(call, p.interrupt)} (about ${p.interruptMinutes} minutes)\nWhat it would push back: ${localJson(call, p.pushedBack)}`,
     schema: S.obj({ severity: S.enum(["none", "low", "high"]), warning: S.str, why: S.str }),
   }),
-  estimate: (p) => ({
-    user: `Estimate how long this task will take in minutes and how much effort it needs. Use the user's past guesses versus actual times to correct for their habits.\nTask: ${json(p.task)}\nPast tasks: ${json(p.history)}`,
+  estimate: (p, call) => ({
+    user: `Estimate how long this task will take in minutes and how much effort it needs. Use the user's past guesses versus actual times to correct for their habits.\nTask: ${localJson(call, p.task)}\nPast tasks: ${localJson(call, p.history)}`,
     schema: S.obj({ minutes: S.num, effort: S.enum(["low", "medium", "high"]), why: S.str }),
   }),
-  analyze: (p) => ({
-    user: `Review the user's recent activity in MiOS. Write a short summary and up to 5 notes about their habits (for example: tends to underestimate chores, often reorders after interrupts). Notes help MiOS give better help later. Be specific and neutral. Build on the previous summary.\nWhat just happened: ${json(p.triggers)}\nRecent activity: ${json(p.recentEvents)}\nOpen tasks: ${json(p.tasks)}\nPrevious summary: ${p.previousSummary || "none"}${p.habits?.length ? `\nHabits (neutral observations, not judgments; never guess what a medicine is): ${json(p.habits)}` : ""}`,
+  analyze: (p, call) => ({
+    user: `Review the user's recent activity in MiOS. Write a short summary and up to 5 notes about their habits (for example: tends to underestimate chores, often reorders after interrupts). Notes help MiOS give better help later. Be specific and neutral. Build on the previous summary.\nWhat just happened: ${localJson(call, p.triggers)}\nRecent activity: ${localJson(call, p.recentEvents)}\nOpen tasks: ${localJson(call, p.tasks)}\nPrevious summary: ${p.previousSummary || "none"}${p.habits?.length ? `\nHabits (neutral observations, not judgments; never guess what a medicine is): ${json(p.habits)}` : ""}`,
     schema: S.obj({ summary: S.str, notes: S.arr(S.str) }),
   }),
   research: (p, call) => ({
@@ -125,25 +137,25 @@ const builders: { [K in AiKind]: Builder<K> } = {
     ].join("\n"),
     schema: {},
   }),
-  breakdown: (p) => ({
-    user: `Split this task into 3 to 8 concrete steps, in the order to do them. Each step is a short action that starts with a verb and takes under an hour. Steps are a suggestion the user will edit.\nTask: ${json(p.task)}`,
+  breakdown: (p, call) => ({
+    user: `Split this task into 3 to 8 concrete steps, in the order to do them. Each step is a short action that starts with a verb and takes under an hour. Steps are a suggestion the user will edit.\nTask: ${localJson(call, p.task)}`,
     schema: S.obj({ steps: S.arr(S.str), why: S.str }),
   }),
-  checkSteps: (p) => ({
+  checkSteps: (p, call) => ({
     user: [
       "The user split this task into steps on their own. Check their plan, but do not rewrite it and do not give your own list of steps.",
       "Give up to 4 short notes: a missing step, a step that is too big or vague, or steps in a risky order. Refer to a step by its number (1 is the first), or 0 for the plan as a whole.",
       "If the plan looks fine, give one note with step 0 that says so.",
-      `Task: ${json(p.task)}`,
+      `Task: ${localJson(call, p.task)}`,
       `Their steps: ${json(p.steps.map((st, i) => `${i + 1}. ${st}`))}`,
     ].join("\n"),
     schema: S.obj({ notes: S.arr(S.obj({ step: S.num, note: S.str })), why: S.str }),
   }),
-  review: (p) => ({
+  review: (p, call) => ({
     user: [
       "The user just finished a big task. Ask 2 or 3 short reflection questions that help them plan the next one better.",
       "No judgment, no praise, no advice: only questions, each one sentence. Base them on what the data shows (time guess against actual time, the deadline, the steps).",
-      `Task: ${json(p.task)}`,
+      `Task: ${localJson(call, p.task)}`,
     ].join("\n"),
     schema: S.obj({ questions: S.arr(S.str), why: S.str }),
   }),

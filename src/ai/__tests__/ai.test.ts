@@ -147,7 +147,7 @@ describe("prompts", () => {
     expect(user).toContain("It is 22:24 local time now");
     expect(user).toContain("give only the order");
     expect(user).toContain("Include every task once");
-    expect(user).toContain("Today is Mon; deadlines and planned starts are local times.");
+    expect(user).toContain("Today is Mon 23 Nov; deadlines and planned starts are local times.");
   });
 
   it("gives the order and schedule prompts deadlines in local time, not UTC", () => {
@@ -158,11 +158,24 @@ describe("prompts", () => {
     } as unknown as AiCall;
     const user = buildPrompt(call).user;
     // 05:00 UTC on Dec 2 is 9 PM on Tue Dec 1 in Los Angeles.
-    expect(user).toContain('"deadline":"Tue 21:00"');
-    expect(user).toContain('"scheduledStart":"Tue 17:01"');
+    expect(user).toContain('"deadline":"Tue 1 Dec 21:00"');
+    expect(user).toContain('"scheduledStart":"Tue 1 Dec 17:01"');
     expect(user).not.toContain("2026-12-02T05:00");
     const priority = buildPrompt({ ...call, kind: "priority", payload: { tasks: (call.payload as { tasks: unknown[] }).tasks } } as unknown as AiCall).user;
-    expect(priority).toContain('"deadline":"Tue 21:00"');
+    expect(priority).toContain('"deadline":"Tue 1 Dec 21:00"');
+  });
+
+  it("gives the model only local times, never UTC", () => {
+    const call = {
+      kind: "analyze",
+      context: { stage: "child", now: "2026-12-03T21:18:00.000Z", timeZone: "America/Los_Angeles", notes: [] },
+      payload: { triggers: [], recentEvents: [{ type: "task_created", at: "2026-12-03T17:00:00.000Z" }], tasks: [], previousSummary: "" },
+    } as unknown as AiCall;
+    const { system, user } = buildPrompt(call);
+    expect(user).toContain("Now: Thu 3 Dec 13:18, the user's local time.");
+    expect(system).toContain("never convert them or name a time zone");
+    expect(user).toContain('"at":"Thu 3 Dec 09:00"');
+    expect(system + user).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 
   it("tells the model never to write internal codes", () => {

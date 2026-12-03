@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { authMessage } from "@/integrations/firebase/auth";
-import { deleteAccount, useAccount } from "@/state/account";
+import { useState, type FormEvent } from "react";
+import { addPassword, authMessage } from "@/integrations/firebase/auth";
+import { accountRefreshed, deleteAccount, useAccount } from "@/state/account";
 import { Button, Card, Dialog } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { PasswordField } from "./PasswordField";
@@ -12,18 +12,96 @@ import s from "./account.module.css";
 export function AccountCard() {
   const account = useAccount((st) => st.account);
   const [deleting, setDeleting] = useState(false);
+  const [adding, setAdding] = useState(false);
   if (!account) return null;
   return (
     <Card title="Account" hint="Signed in, so your data also lives in your account and follows you to other devices.">
       <p className={s.lead}>
         {account.email}
-        {account.provider === "google" ? " · Google" : " · email and password"}
+        {account.provider === "google" ? (account.hasPassword ? " · Google, or email and password" : " · Google") : " · email and password"}
       </p>
-      <Button variant="danger" onClick={() => setDeleting(true)}>
-        Delete my account
-      </Button>
+      {account.provider === "google" && !account.hasPassword && (
+        <p className={s.notice}>
+          Add a password to also sign in with your email, without Google. Handy where Google sign-in gets in the way, like
+          Chrome on iPhone and iPad switching its own account.
+        </p>
+      )}
+      <div className={s.cardActions}>
+        {account.provider === "google" && !account.hasPassword && <Button onClick={() => setAdding(true)}>Add a password</Button>}
+        <Button variant="danger" onClick={() => setDeleting(true)}>
+          Delete my account
+        </Button>
+      </div>
+      {adding && <AddPasswordDialog onClose={() => setAdding(false)} />}
       {deleting && <DeleteAccountDialog onClose={() => setDeleting(false)} />}
     </Card>
+  );
+}
+
+/** A Google account gets a password too: same account, a second way in. */
+function AddPasswordDialog({ onClose }: { onClose: () => void }) {
+  const account = useAccount((st) => st.account)!;
+  const toast = useToast((t) => t.show);
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const mismatch = confirm.length > 0 && confirm !== password;
+
+  const go = async (e: FormEvent) => {
+    e.preventDefault();
+    if (password !== confirm) return;
+    setBusy(true);
+    setError("");
+    try {
+      accountRefreshed(await addPassword(password));
+      toast(`Password added. You can now also sign in with ${account.email} and this password.`);
+      onClose();
+    } catch (err) {
+      setError(authMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Add a password"
+      actions={
+        <>
+          <Button variant="plain" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" form="add-password" variant="primary" disabled={busy || !password || password !== confirm}>
+            {busy ? "Adding…" : "Add password"}
+          </Button>
+        </>
+      }
+    >
+      <p className={s.lead}>
+        Then you can sign in as <strong>{account.email}</strong> with Continue with Google or with this password. It&apos;s
+        the same account either way. Google may ask you to confirm it&apos;s you first.
+      </p>
+      <form id="add-password" className={s.form} onSubmit={(e) => void go(e)}>
+        <PasswordField label="New password" autoComplete="new-password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} />
+        <PasswordField
+          label="Confirm password"
+          autoComplete="new-password"
+          required
+          value={confirm}
+          invalid={mismatch}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+        {mismatch && <p className={s.error}>The passwords don&apos;t match.</p>}
+        {error && (
+          <p className={s.error} role="alert">
+            {error}
+          </p>
+        )}
+      </form>
+    </Dialog>
   );
 }
 

@@ -6,6 +6,7 @@ import {
   deleteUser,
   EmailAuthProvider,
   GoogleAuthProvider,
+  linkWithCredential,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
@@ -27,6 +28,8 @@ export interface Account {
   /** Google accounts are verified by Google; email accounts after clicking the link. */
   verified: boolean;
   provider: "google" | "password";
+  /** A Google account can also have a password, to sign in with email too. */
+  hasPassword: boolean;
 }
 
 export const toAccount = (u: User): Account => {
@@ -37,6 +40,7 @@ export const toAccount = (u: User): Account => {
     name: u.displayName,
     verified: google || u.emailVerified,
     provider: google ? "google" : "password",
+    hasPassword: u.providerData.some((p) => p.providerId === "password"),
   };
 };
 
@@ -93,6 +97,26 @@ export const confirmItsYou = async (password?: string): Promise<void> => {
   else await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email ?? "", password ?? ""));
 };
 
+/**
+ * Add a password to the signed-in Google account, so the same account can
+ * also be signed into with its email and that password. Google may ask to
+ * confirm it's you first, if the last sign-in wasn't recent.
+ */
+export const addPassword = async (password: string): Promise<Account> => {
+  const u = firebaseAuth().currentUser;
+  if (!u?.email) throw new Error("Not signed in");
+  const link = () => linkWithCredential(u, EmailAuthProvider.credential(u.email!, password));
+  try {
+    await link();
+  } catch (e) {
+    if (!(e instanceof FirebaseError && e.code === "auth/requires-recent-login")) throw e;
+    await confirmItsYou();
+    await link();
+  }
+  await reload(u);
+  return toAccount(u);
+};
+
 /** Remove the sign-in itself. Call after confirmItsYou and after the data is deleted. */
 export const deleteSignIn = async (): Promise<void> => {
   const u = firebaseAuth().currentUser;
@@ -106,14 +130,19 @@ export const signOutAccount = async (): Promise<void> => {
 /** The current sign-in token, for MiOS's own server (the AI route). */
 export const idToken = async (): Promise<string | null> => (await firebaseAuth().currentUser?.getIdToken()) ?? null;
 
+/** Firebase won't say whether the email exists, so a Google account without a password looks the same. */
+const WRONG_PASSWORD =
+  "Wrong email or password. If you signed up with Google, use Continue with Google; you can add a password in Settings after.";
+
 const MESSAGES: Record<string, string> = {
   "auth/invalid-email": "That email address doesn't look right.",
   "auth/missing-password": "Enter your password.",
   "auth/weak-password": "Use at least 6 characters for the password.",
-  "auth/email-already-in-use": "There's already an account with that email. Sign in instead.",
-  "auth/invalid-credential": "Wrong email or password.",
-  "auth/wrong-password": "Wrong email or password.",
-  "auth/user-not-found": "Wrong email or password.",
+  "auth/email-already-in-use":
+    "There's already an account with that email. Sign in instead. If you signed up with Google, use Continue with Google; you can add a password in Settings after.",
+  "auth/invalid-credential": WRONG_PASSWORD,
+  "auth/wrong-password": WRONG_PASSWORD,
+  "auth/user-not-found": WRONG_PASSWORD,
   "auth/user-disabled": "This account has been turned off.",
   "auth/too-many-requests": "Too many tries. Wait a few minutes, then try again.",
   "auth/network-request-failed": "No connection. Check your internet and try again.",
@@ -124,6 +153,8 @@ const MESSAGES: Record<string, string> = {
   "auth/unauthorized-domain": "Signing in isn't allowed from this address yet.",
   "auth/requires-recent-login": "For safety, sign in again first, then try once more.",
   "auth/user-mismatch": "That's a different Google account. Choose the one you're signed in with.",
+  "auth/provider-already-linked": "This account already has a password.",
+  "auth/credential-already-in-use": "That email is already used by another MiOS account.",
 };
 
 export const authMessage = (e: unknown): string =>

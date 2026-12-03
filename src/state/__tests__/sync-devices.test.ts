@@ -92,7 +92,7 @@ const { useMios, googleAccounts } = await import("../store");
 const { useAi } = await import("../ai");
 
 const st = () => useMios.getState();
-const ME = { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "password" as const };
+const ME = { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "password" as const, hasPassword: true };
 
 /** Let saves (0.8 s after a change) and replies run. */
 const settle = async (ms = 1500) => {

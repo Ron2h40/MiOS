@@ -25,6 +25,15 @@ const TITLE: Record<Mode, string> = {
 };
 
 /**
+ * Chrome on iPhone or iPad. It ties signing in to a Google website to Chrome's
+ * own account, so Google sign-in there switches Chrome too. Its user agent
+ * says CriOS; on iPad it may ask for desktop sites and look like a Mac, but
+ * Chrome still adds its own `__gCrWeb` object to every page.
+ */
+const isChromeOnIos = (): boolean =>
+  typeof window !== "undefined" && (/CriOS/.test(navigator.userAgent) || "__gCrWeb" in window);
+
+/**
  * Sign in, sign up, and password reset. MiOS works without an account;
  * signing in backs everything up and syncs it across devices. Mount only
  * while open, so each opening starts fresh.
@@ -38,6 +47,8 @@ export function SignInDialog({ onClose, start = "signin" }: { onClose: () => voi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // The dialog only mounts in the browser, so the browser can be checked right away.
+  const [chromeOnApple] = useState(isChromeOnIos);
 
   // Signed in and verified (Google, or after the email link): nothing left to do here.
   useEffect(() => {
@@ -110,6 +121,13 @@ export function SignInDialog({ onClose, start = "signin" }: { onClose: () => voi
             </span>
             Continue with Google
           </Button>
+          {chromeOnApple && (
+            <p className={s.chromeNote}>
+              In Chrome on iPhone and iPad, signing in with Google also switches Chrome to that account. You can switch
+              Chrome back afterwards and stay signed in to MiOS. To leave Chrome alone, add a password to your account in
+              Settings, then sign in with your email below.
+            </p>
+          )}
           <div className={s.or} aria-hidden>
             <span>or</span>
           </div>
