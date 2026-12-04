@@ -84,7 +84,7 @@ Object.assign(globalThis, {
   document: { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} },
 });
 
-const { chooseFirstSync, deleteAccount, forgetLocalData, retrySync, startAccountWatch, useAccount } = await import("../account");
+const { allowMassDelete, chooseFirstSync, deleteAccount, forgetLocalData, retrySync, startAccountWatch, useAccount } = await import("../account");
 const { ensureToken, googleReady } = await import("../google");
 const { hasValidToken, forgetGoogleToken } = await import("@/integrations/google/client");
 const { PassGoneError } = await import("@/integrations/google/renew");
@@ -125,6 +125,11 @@ const other = {
     fake.col(name).delete(id);
     fake.listeners.get(name)?.forEach((on) => on([{ id, v: null }]));
   },
+  /** Several deletions saved together (one batch), arriving together. */
+  removeAll(name: string, ids: string[]) {
+    for (const id of ids) fake.col(name).delete(id);
+    fake.listeners.get(name)?.forEach((on) => on(ids.map((id) => ({ id, v: null }))));
+  },
   edit<T>(name: string, id: string, fn: (x: T) => T) {
     this.put(name, id, fn(remote<T>(name, id)!));
   },
@@ -146,7 +151,7 @@ beforeEach(() => {
   storage.clear();
   st().reset();
   useAi.getState().reset();
-  useAccount.setState({ status: "guest", account: null, phase: "off", message: undefined, choice: undefined });
+  useAccount.setState({ status: "guest", account: null, phase: "off", message: undefined, choice: undefined, notice: undefined });
   pass.renew = [];
   pass.revoke = [];
   pass.fail = null;
@@ -484,6 +489,86 @@ describe("signing in, out and away", () => {
     await deleteAccount();
     expect([...fake.cols.values()].every((c) => c.size === 0)).toBe(true);
     expect(st().tasks).toHaveLength(0);
+  });
+});
+
+describe("a copy that was cleared or replaced never wipes the account", () => {
+  const five = () => ["A", "B", "C", "D", "E", "F"].map((t) => add(t));
+
+  it("signed out in another tab: this tab stops before it reads the cleared copy", async () => {
+    await signIn();
+    five();
+    await settle();
+    expect(fake.col("tasks").size).toBe(6);
+    // Another tab signs out (clears whose copy this is), then loads example tasks as a guest.
+    storage.delete("mios:sync-owner");
+    st().reset();
+    add("Example");
+    await settle();
+    expect(fake.col("tasks").size).toBe(6);
+    expect([...fake.col("tasks").values()].map((v) => JSON.parse(v).title)).not.toContain("Example");
+    expect(useAccount.getState().phase).toBe("off");
+  });
+
+  it("most tasks gone from this browser at once: sync pauses instead of deleting them", async () => {
+    await signIn();
+    five();
+    await settle();
+    st().reset();
+    await settle();
+    expect(fake.col("tasks").size).toBe(6);
+    expect(useAccount.getState().phase).toBe("error");
+    expect(useAccount.getState().message).toMatch(/Sync paused/);
+  });
+
+  it("deleting a few tasks still syncs", async () => {
+    await signIn();
+    const [a, b] = five();
+    await settle();
+    st().deleteTask(a.id);
+    st().deleteTask(b.id);
+    await settle();
+    expect(fake.col("tasks").size).toBe(4);
+    expect(useAccount.getState().phase).toBe("synced");
+  });
+
+  it("Erase everything says so first, and then it does delete", async () => {
+    await signIn();
+    five();
+    await settle();
+    allowMassDelete();
+    st().reset();
+    await settle();
+    expect(fake.col("tasks").size).toBe(0);
+  });
+
+  it("most tasks deleted elsewhere at once: this device keeps them and puts them back", async () => {
+    await signIn();
+    const tasks = five();
+    await settle();
+    other.removeAll(
+      "tasks",
+      tasks.map((t) => t.id),
+    );
+    await settle();
+    expect(st().tasks).toHaveLength(6);
+    expect(fake.col("tasks").size).toBe(6);
+    expect(useAccount.getState().notice).toMatch(/put them back/);
+  });
+
+  it("opening a device that still has the tasks after the account lost them puts them back", async () => {
+    await signIn();
+    const tasks = five();
+    await settle();
+    stopWatch?.();
+    // While this device was closed, the account lost its tasks and got an example instead.
+    for (const t of tasks) fake.col("tasks").delete(t.id);
+    other.quietPut("tasks", "ex", { ...tasks[0], id: "ex", title: "Example" });
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    expect(st().tasks).toHaveLength(7);
+    expect(fake.col("tasks").size).toBe(7);
   });
 });
 

@@ -30,6 +30,8 @@ interface AccountState {
   /** First sign-in on a browser that already has data, when the account has data too. */
   choice?: { localTasks: number; remoteTasks: number };
   lastSyncedAt?: string;
+  /** Something sync did on its own that the person should know about (data put back). */
+  notice?: string;
   /** Syncing this account on this browser for the first time: its data is on its way. */
   firstSync?: boolean;
 }
@@ -43,6 +45,49 @@ const set = (patch: Partial<AccountState>) => useAccount.setState(patch);
 // ---------------------------------------------------------------------------
 
 const BASE_KEY = "mios:sync:v1";
+
+/**
+ * Whose data this browser's saved copy is: the account being synced, or
+ * nothing (a guest's). Every tab shares it. Signing out clears it before the
+ * data, so another tab still syncing sees, before anything else, that the
+ * copy it's about to read is no longer this account's, and stops instead of
+ * sending an empty or guest copy to the account as if it were deletions.
+ */
+const OWNER_KEY = "mios:sync-owner";
+
+const ownerOf = (): string | null => {
+  try {
+    return localStorage.getItem(OWNER_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const setOwner = (uid: string | null) => {
+  try {
+    if (uid) localStorage.setItem(OWNER_KEY, uid);
+    else localStorage.removeItem(OWNER_KEY);
+  } catch {
+    // Storage blocked: the guards below still stop mass deletions.
+  }
+};
+
+/**
+ * Safety net for the kinds of data people would hate to lose. A sync that
+ * would delete at least half of them (and at least MASS_MIN) in one go is
+ * almost always a mistake (a copy that was cleared or replaced), not the
+ * person deleting things one by one. Erase everything and Import JSON say so
+ * first (allowMassDelete).
+ */
+const GUARDED = new Set(["tasks", "archive", "repeats", "meds"]);
+const MASS_MIN = 5;
+const isMass = (deleting: number, total: number) => deleting >= MASS_MIN && deleting >= total / 2;
+
+/** The next save may delete a lot on purpose (Erase everything, Import JSON). */
+let massDeleteAllowedUntil = 0;
+export const allowMassDelete = () => {
+  massDeleteAllowedUntil = Date.now() + 10_000;
+};
 
 /** `base`: a fingerprint of every item. `text`: the full JSON, for collections that merge field by field. */
 type BaseStore = { uid: string; base: Record<string, Record<string, string>>; text?: Record<string, Record<string, string>> };
@@ -161,6 +206,7 @@ const syncedText = (s: Session, name: string, id: string): string | undefined =>
 /** Send this browser's changes (since the last sync) to the account. */
 const flush = async (s: Session): Promise<void> => {
   if (s.stopped) return;
+  if (ownerOf() !== s.uid) return abandon(s);
   if (s.flushing) {
     s.again = true;
     return;
@@ -178,6 +224,17 @@ const flush = async (s: Session): Promise<void> => {
         for (const [id, v] of local) if (base.get(id) !== hashOf(v)) changes.set(id, v);
         for (const id of base.keys()) if (!local.has(id)) changes.set(id, null);
         if (!changes.size) continue;
+        // Checked again right before writing: another tab may have signed out meanwhile.
+        if (ownerOf() !== s.uid) return abandon(s);
+        const deleting = [...changes.values()].filter((v) => v === null).length;
+        if (GUARDED.has(c.name) && isMass(deleting, base.size) && Date.now() > massDeleteAllowedUntil) {
+          stop();
+          set({
+            phase: "error",
+            message: `Sync paused: this browser was about to delete ${deleting} of your ${LABEL[c.name] ?? c.name} from your account at once, so MiOS stopped to keep them safe. Your account wasn't changed; Try again keeps everything from both.`,
+          });
+          return;
+        }
         if (!wrote) set({ phase: "saving" });
         wrote = true;
         try {
@@ -212,8 +269,20 @@ const schedule = (s: Session) => {
 /** Another device changed something: take it, unless this browser has an unsaved change to the same item. */
 const onRemote = (s: Session, side: Side<unknown>, c: Collection<unknown>, changes: RemoteChange[]) => {
   if (s.stopped) return;
+  if (ownerOf() !== s.uid) return abandon(s);
   const local = c.read(side.get());
   const base = baseOf(s, c.name);
+  // Most of this kind of data deleted elsewhere at once: keep this device's copy and put it back.
+  const gone = changes.filter((ch) => ch.v === null && local.has(ch.id)).map((ch) => ch.id);
+  if (GUARDED.has(c.name) && isMass(gone.length, local.size)) {
+    for (const id of gone) {
+      base.delete(id);
+      s.text.get(c.name)?.delete(id);
+    }
+    changes = changes.filter((ch) => !(ch.v === null && local.has(ch.id)));
+    restored(gone.length, c.name);
+    schedule(s);
+  }
   const toLocal = new Map<string, string | null>();
   let pending = false;
   for (const { id, v } of changes) {
@@ -281,6 +350,7 @@ const start = async (uid: string): Promise<void> => {
   const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false };
   session = s;
   set({ phase: "starting", message: undefined, choice: undefined, firstSync: !loadSaved(uid) });
+  setOwner(uid);
   try {
     const remote = new Map<string, Map<string, string>>();
     let firstRefusal: unknown;
@@ -302,6 +372,7 @@ const start = async (uid: string): Promise<void> => {
     let base: Map<string, Map<string, string>> = saved?.base ?? new Map();
     let text: Map<string, Map<string, string>> = saved?.text ?? new Map();
     const firstTime = !saved;
+    let replaceLocal = false;
     const remoteTasks = (remote.get("tasks")?.size ?? 0) + (remote.get("archive")?.size ?? 0);
     const localTasks = counts(useMios.getState());
     if (firstTime && remoteTasks > 0 && localTasks > 0) {
@@ -312,6 +383,7 @@ const start = async (uid: string): Promise<void> => {
       if (s.stopped) return;
       set({ phase: "starting", choice: undefined });
       if (!keepLocal) {
+        replaceLocal = true;
         // Treat this browser's data as already synced, so the account's copy replaces it.
         base = new Map();
         text = new Map();
@@ -328,7 +400,22 @@ const start = async (uid: string): Promise<void> => {
     for (const side of SIDES) {
       for (const c of side.collections) {
         if (s.blocked.has(c.name)) continue;
-        const plan = reconcile(c.read(side.get()), remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name));
+        const local = c.read(side.get());
+        let plan = reconcile(local, remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name));
+        // Most of this kind of data would be deleted on one side at once (gone from the account but
+        // still here, or the other way round): keep everything from both, and put back what's missing.
+        const goneThere = [...plan.toLocal.values()].filter((v) => v === null).length;
+        const goneHere = [...plan.toRemote.values()].filter((v) => v === null).length;
+        const remoteSize = remote.get(c.name)?.size ?? 0;
+        if (
+          !replaceLocal &&
+          Date.now() > massDeleteAllowedUntil &&
+          GUARDED.has(c.name) &&
+          (isMass(goneThere, local.size) || isMass(goneHere, remoteSize))
+        ) {
+          plan = reconcile(local, remote.get(c.name) ?? new Map(), new Map(), c.merge);
+          restored(Math.max(goneThere, goneHere), c.name);
+        }
         if (plan.toLocal.size) side.set(c.apply(side.get(), plan.toLocal));
         if (plan.toRemote.size) {
           try {
@@ -386,19 +473,33 @@ const start = async (uid: string): Promise<void> => {
     };
     const onOnline = () => void reconnect();
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", onOnline);
+    if (typeof window !== "undefined") window.addEventListener("online", onOnline);
     s.stops.push(() => {
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", onOnline);
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
     });
   } catch (e) {
     if (!s.stopped) set({ phase: "error", message: syncMessage(e) });
   }
 };
 
+/** This browser's copy is no longer this account's (signed out in another tab): stop, without saving. */
+const abandon = (s: Session) => {
+  if (session !== s) return;
+  stop();
+  set({ phase: "off", message: undefined });
+};
+
+/** Say that MiOS put back data the account had lost. */
+const restored = (n: number, name: string) => {
+  set({ notice: `Your account was missing ${n} ${LABEL[name] ?? name} that one side still had, so MiOS kept them and put them back.` });
+};
+
 const stop = () => {
   if (!session) return;
   session.stopped = true;
+  // A deliberate mass delete belongs to the session it was meant for.
+  massDeleteAllowedUntil = 0;
   clearTimeout(session.timer);
   session.stops.forEach((f) => f());
   session = null;
@@ -487,6 +588,8 @@ export const retrySync = () => {
 
 /** Signing out: stop syncing and clear this browser, so the next person sees nothing. */
 export const forgetLocalData = () => {
+  // First, so a tab still syncing this account stops before it sees the cleared copy.
+  setOwner(null);
   stop();
   try {
     localStorage.removeItem(BASE_KEY);
@@ -541,6 +644,11 @@ export const startAccountWatch = (): (() => void) => {
     return () => {};
   }
   let uid: string | null = null;
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === OWNER_KEY && session && e.newValue !== session.uid) abandon(session);
+  };
+  const win = typeof window === "undefined" ? undefined : window;
+  win?.addEventListener("storage", onStorage);
   const unsub = watchAccount((account) => {
     set({ status: account ? "signed-in" : "guest", account });
     const next = account?.verified ? account.uid : null;
@@ -550,6 +658,7 @@ export const startAccountWatch = (): (() => void) => {
     else stop();
   });
   return () => {
+    win?.removeEventListener("storage", onStorage);
     unsub();
     stop();
   };

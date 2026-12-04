@@ -6,7 +6,7 @@ import { aiAccessNotice } from "@/ai/access";
 import { plainNames } from "@/ai/backgroundLog";
 import { AccountCard } from "@/features/account/DeleteAccount";
 import { AiDisclosureText } from "@/features/ai/AiDisclosure";
-import { useAccount } from "@/state/account";
+import { allowMassDelete, useAccount } from "@/state/account";
 import { useAi } from "@/state/ai";
 import { exportSnapshot, useMios } from "@/state/store";
 import { Button, Card, Empty } from "@/ui/primitives";
@@ -38,6 +38,8 @@ export function SettingsScreen() {
   };
 
   const upload = async (file: File) => {
+    // Importing replaces the data on purpose, which can delete a lot from the account.
+    allowMassDelete();
     const r = importData(await file.text());
     toast(r.ok ? "Data imported." : r.error, r.ok ? "info" : "warn");
   };
@@ -182,6 +184,7 @@ export function SettingsScreen() {
             onClick={() => {
               const where = synced ? "in your account and on every device" : "in this browser";
               if (!confirm(`Erase all tasks, stats, AI notes and settings ${where}? This can't be undone.`)) return;
+              allowMassDelete();
               reset();
               useAi.getState().reset();
             }}

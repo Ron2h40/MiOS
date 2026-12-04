@@ -135,6 +135,7 @@ function AccountMenu() {
   const phase = useAccount((st) => st.phase);
   const message = useAccount((st) => st.message);
   const lastSyncedAt = useAccount((st) => st.lastSyncedAt);
+  const notice = useAccount((st) => st.notice);
   const [verifying, setVerifying] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -164,6 +165,8 @@ function AccountMenu() {
           </button>
         </p>
       )}
+
+      {notice && <p className={s.notice}>{notice}</p>}
 
       <p className={s.fine}>{aiAccessNotice(true)}</p>
 
