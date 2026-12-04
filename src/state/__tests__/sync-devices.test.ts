@@ -570,6 +570,52 @@ describe("a copy that was cleared or replaced never wipes the account", () => {
     expect(st().tasks).toHaveLength(7);
     expect(fake.col("tasks").size).toBe(7);
   });
+
+  it("after the tasks came back, a device with the rest puts back activity, logs, calendars, AI notes and settings", async () => {
+    await signIn();
+    five();
+    for (let i = 0; i < 6; i++) st().logResource("water");
+    st().importCalendar({
+      fileName: "work.ics",
+      events: [{ key: "standup|1", uid: "standup", title: "Standup", start: new Date(2026, 10, 30, 10).toISOString(), end: new Date(2026, 10, 30, 10, 15).toISOString(), allDay: false, recurring: false, sourceId: "x" }],
+    });
+    st().updateSettings({ runningCap: 2 });
+    useAi.getState().recordAnalysis({ summary: "Steady week.", notes: [] } as never, ["test"]);
+    await settle();
+    stopWatch?.();
+    // While this device was closed: the tasks were already put back, but everything else was wiped
+    // and the settings reset to their defaults.
+    for (const name of ["events", "resources", "calendarSources", "calendarEvents", "aiLog"]) fake.col(name).clear();
+    fake.col("meta").set("settings", JSON.stringify({ ...st().settings, runningCap: 1 }));
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    expect(st().resourceEntries).toHaveLength(6);
+    expect(fake.col("resources").size).toBe(6);
+    expect(fake.col("events").size).toBeGreaterThan(0);
+    expect(fake.col("calendarSources").size).toBe(1);
+    expect(fake.col("calendarEvents").size).toBe(1);
+    expect(fake.col("aiLog").size).toBe(1);
+    expect(st().settings.runningCap).toBe(2);
+    expect(remote<{ runningCap: number }>("meta", "settings")?.runningCap).toBe(2);
+    expect(useAccount.getState().notice).toMatch(/resource logs/);
+  });
+
+  it("a few things deleted on another device while this one was closed stay deleted", async () => {
+    await signIn();
+    const [a] = five();
+    st().logResource("water");
+    await settle();
+    stopWatch?.();
+    fake.col("tasks").delete(a.id);
+    fake.col("resources").clear();
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    expect(task(a.id)).toBeUndefined();
+    expect(st().resourceEntries).toHaveLength(0);
+    expect(useAccount.getState().notice).toBeUndefined();
+  });
 });
 
 describe("what MiOS has learned", () => {

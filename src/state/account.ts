@@ -6,7 +6,7 @@ import { confirmItsYou, deleteSignIn, watchAccount, type Account } from "@/integ
 import { firebaseConfigured } from "@/integrations/firebase/client";
 import { forgetGoogleToken } from "@/integrations/google/client";
 import { revokePass } from "@/integrations/google/renew";
-import { hashOf, reconcile, type Base } from "@/integrations/firebase/reconcile";
+import { hashOf, reconcile, type Base, type Merge } from "@/integrations/firebase/reconcile";
 import { deleteAll, isDenied, listen, readAll, reconnect, writeAll, type RemoteChange } from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
 import { googleAccounts, useMios, type MiosData } from "./store";
@@ -73,13 +73,17 @@ const setOwner = (uid: string | null) => {
 };
 
 /**
- * Safety net for the kinds of data people would hate to lose. A sync that
- * would delete at least half of them (and at least MASS_MIN) in one go is
- * almost always a mistake (a copy that was cleared or replaced), not the
- * person deleting things one by one. Erase everything and Import JSON say so
- * first (allowMassDelete).
+ * Safety net for the person's own records. A sync that would delete at least
+ * half of one kind (and at least MASS_MIN) in one go is almost always a
+ * mistake (a copy that was cleared or replaced), not the person deleting
+ * things one by one. Erase everything and Import JSON say so first
+ * (allowMassDelete). Left out: calendars and their items, which removing or
+ * disconnecting a calendar deletes in bulk on purpose, and AI notes, which
+ * "Clear what MiOS has learned" deletes at once.
  */
-const GUARDED = new Set(["tasks", "archive", "repeats", "meds"]);
+const GUARDED = new Set(["tasks", "events", "archive", "repeats", "resources", "wraps", "meds", "medLogs"]);
+/** Collections of single values (settings…): never deleted, but a cleared copy resets them to defaults. */
+const SINGLES = new Set(["meta", "aiMeta"]);
 const MASS_MIN = 5;
 const isMass = (deleting: number, total: number) => deleting >= MASS_MIN && deleting >= total / 2;
 
@@ -397,24 +401,41 @@ const start = async (uid: string): Promise<void> => {
       }
     }
 
+    const planFor = (side: Side<unknown>, c: Collection<unknown>) =>
+      reconcile(c.read(side.get()), remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name));
+
+    // Was one side wiped since the last sync (most of some kind of data deleted at once: a copy that was
+    // cleared or replaced)? Then nothing is deleted anywhere: every kind of data keeps everything from
+    // both sides, and settings come from the side that wasn't wiped.
+    let wiped: "account" | "browser" | null = null;
+    if (!replaceLocal && Date.now() > massDeleteAllowedUntil) {
+      for (const side of SIDES) {
+        for (const c of side.collections) {
+          if (wiped || s.blocked.has(c.name) || !GUARDED.has(c.name)) continue;
+          const plan = planFor(side, c);
+          const goneThere = [...plan.toLocal.values()].filter((v) => v === null).length;
+          const goneHere = [...plan.toRemote.values()].filter((v) => v === null).length;
+          if (isMass(goneThere, c.read(side.get()).size)) wiped = "account";
+          else if (isMass(goneHere, remote.get(c.name)?.size ?? 0)) wiped = "browser";
+        }
+      }
+    }
+    const putBack: string[] = [];
+
     for (const side of SIDES) {
       for (const c of side.collections) {
         if (s.blocked.has(c.name)) continue;
         const local = c.read(side.get());
-        let plan = reconcile(local, remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name));
-        // Most of this kind of data would be deleted on one side at once (gone from the account but
-        // still here, or the other way round): keep everything from both, and put back what's missing.
-        const goneThere = [...plan.toLocal.values()].filter((v) => v === null).length;
-        const goneHere = [...plan.toRemote.values()].filter((v) => v === null).length;
-        const remoteSize = remote.get(c.name)?.size ?? 0;
-        if (
-          !replaceLocal &&
-          Date.now() > massDeleteAllowedUntil &&
-          GUARDED.has(c.name) &&
-          (isMass(goneThere, local.size) || isMass(goneHere, remoteSize))
-        ) {
-          plan = reconcile(local, remote.get(c.name) ?? new Map(), new Map(), c.merge);
-          restored(Math.max(goneThere, goneHere), c.name);
+        let plan = planFor(side, c);
+        if (wiped) {
+          const lost = [...(wiped === "account" ? plan.toLocal : plan.toRemote).values()].some((v) => v === null);
+          const survivor: Merge = wiped === "account" ? (l) => l : (_l, r) => r;
+          if (SINGLES.has(c.name)) {
+            plan = reconcile(local, remote.get(c.name) ?? new Map(), new Map(), survivor);
+          } else if (lost) {
+            plan = reconcile(local, remote.get(c.name) ?? new Map(), new Map(), c.merge);
+            putBack.push(LABEL[c.name] ?? c.name);
+          }
         }
         if (plan.toLocal.size) side.set(c.apply(side.get(), plan.toLocal));
         if (plan.toRemote.size) {
@@ -442,6 +463,14 @@ const start = async (uid: string): Promise<void> => {
     }
     saveBase(uid, s.base, s.text);
     set({ firstSync: false });
+    if (putBack.length) {
+      set({
+        notice:
+          wiped === "account"
+            ? `Your account was missing ${inWords(putBack)} that this device still had, so MiOS put them back.`
+            : `This browser was missing ${inWords(putBack)} that your account still had, so MiOS brought them back.`,
+      });
+    }
     syncedState(s);
 
     for (const side of SIDES) {
@@ -490,9 +519,9 @@ const abandon = (s: Session) => {
   set({ phase: "off", message: undefined });
 };
 
-/** Say that MiOS put back data the account had lost. */
+/** Say that MiOS kept data another device deleted all at once. */
 const restored = (n: number, name: string) => {
-  set({ notice: `Your account was missing ${n} ${LABEL[name] ?? name} that one side still had, so MiOS kept them and put them back.` });
+  set({ notice: `Another device deleted ${n} of your ${LABEL[name] ?? name} at once, so MiOS kept this device's copy and put them back.` });
 };
 
 const stop = () => {
