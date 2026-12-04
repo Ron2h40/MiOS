@@ -203,3 +203,12 @@ describe("which preset a medicine is, from its name", () => {
     expect(st().medLogs.map((l) => l.medId)).toEqual([again.id]);
   });
 });
+
+describe("Reset the drain", () => {
+  it("records the time, synced with the settings, and keeps only the last 30 days", () => {
+    st().updateSettings({ drainResets: [new Date(at(7).getTime() - 40 * 86_400_000).toISOString()] });
+    st().resetDrain();
+    expect(st().settings.drainResets).toEqual([at(7).toISOString()]);
+    expect(MIOS_COLLECTIONS.find((c) => c.name === "meta")!.read(st()).get("settings")).toContain("drainResets");
+  });
+});

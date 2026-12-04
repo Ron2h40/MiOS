@@ -19,6 +19,7 @@ import { Button, Card, Empty } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { MedsCard } from "@/features/meds/MedsCard";
 import { ChartLegend, ChartTable, DayChart } from "./DayChart";
+import { DrainReset } from "./DrainReset";
 import { ResourceStrip } from "./ResourceStrip";
 import s from "./resources.module.css";
 
@@ -36,7 +37,7 @@ export function ResourcesScreen() {
   const today = new Date(nowMs);
   today.setHours(0, 0, 0, 0);
   const dayStart = today.getTime() + offset * DAY_MS;
-  const { series, at } = useResources(now, dayStart);
+  const { series, at, drain } = useResources(now, dayStart);
   const [showTable, setShowTable] = useState(false);
 
   const dayName =
@@ -78,7 +79,7 @@ export function ResourcesScreen() {
                 <Button size="sm" variant="plain" onClick={() => setShowTable((v) => !v)} aria-expanded={showTable}>
                   {showTable ? "Hide table" : "Show as table"}
                 </Button>
-                <span className={s.presetSub}>Running tasks drain Focus and Energy too.</span>
+                <DrainReset drain={offset === 0 ? drain : null} />
               </div>
               {showTable && <ChartTable series={series} />}
             </div>

@@ -143,4 +143,6 @@ export interface Settings {
   onboardedAt?: ISODateTime;
   /** Daily medicines: the hour a new medicine day starts (0 = midnight). */
   medDayStartHour?: number;
+  /** "Reset the drain" (Resources): running-task drain before each of these times that day stops counting. Last 30 days. */
+  drainResets?: ISODateTime[];
 }

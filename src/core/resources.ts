@@ -175,6 +175,8 @@ export interface ResourceInputs {
   items: ReadonlyMap<string, ResourceItem>;
   tolerances: Readonly<Record<string, Tolerance>>;
   intervals: readonly Interval[];
+  /** "Reset the drain" times (ms): running-task drain before one stops counting for the rest of that day. */
+  drainResets?: readonly number[];
 }
 
 /** Start of the local day containing `t`. */
@@ -182,6 +184,21 @@ export const startOfDay = (t: number): number => {
   const d = new Date(t);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
+};
+
+/** When running-task drain starts counting for the day of `t`: its start, or the latest reset that day before `t`. */
+const drainFrom = (input: ResourceInputs, t: number): number => {
+  let from = startOfDay(t);
+  for (const r of input.drainResets ?? []) if (r <= t && r > from) from = r;
+  return from;
+};
+
+/** Points running tasks have drained by `t` (Focus and Energy). */
+export const drainAt = (input: ResourceInputs, t: number): Partial<Record<ResourceKey, number>> => {
+  const worked = runningHours(input.intervals, drainFrom(input, t), t);
+  const out: Partial<Record<ResourceKey, number>> = {};
+  for (const k of RESOURCE_KEYS) if (TASK_COST_PER_HOUR[k]) out[k] = TASK_COST_PER_HOUR[k]! * worked;
+  return out;
 };
 
 /** Resource levels (0–100) at time `t`. */
@@ -207,9 +224,9 @@ export const levelsAt = (input: ResourceInputs, t: number): Record<ResourceKey, 
     for (const k of RESOURCE_KEYS) sum[k] += base[k] ?? 0;
   }
 
-  // Task cost accumulates from the start of the day.
-  const worked = runningHours(input.intervals, startOfDay(t), t);
-  for (const k of RESOURCE_KEYS) sum[k] -= (TASK_COST_PER_HOUR[k] ?? 0) * worked;
+  // Task cost accumulates from the start of the day, or from the latest reset that day.
+  const drain = drainAt(input, t);
+  for (const k of RESOURCE_KEYS) sum[k] -= drain[k] ?? 0;
 
   return {
     focus: Math.round(clamp(sum.focus, 0, 100)),

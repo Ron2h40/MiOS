@@ -1892,3 +1892,12 @@ a.menuRow {
   font-weight: 600;
   text-decoration: none;
 }
+
+/* Me: the running-task drain under the chart, and its reset. */
+.drain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  margin-top: var(--space-2);
+}

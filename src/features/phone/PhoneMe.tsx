@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { Stage } from "@/core";
 import { ChartLegend, DayChart } from "@/features/resources/DayChart";
+import { DrainReset } from "@/features/resources/DrainReset";
 import { useNow, useResources, useStage } from "@/state/hooks";
 import { usePhoneUi } from "./phoneUi";
 import s from "./phone.module.css";
@@ -24,7 +25,7 @@ const ROWS = [
 export function PhoneMe() {
   const now = useNow(60_000);
   const { stage, policy } = useStage();
-  const { series, at, dayStart } = useResources(now);
+  const { series, at, dayStart, drain } = useResources(now);
   const open = usePhoneUi((st) => st.open);
 
   return (
@@ -40,6 +41,9 @@ export function PhoneMe() {
         </div>
         <ChartLegend />
         <DayChart series={series} dayStart={dayStart} now={at} narrow />
+        <div className={s.drain}>
+          <DrainReset drain={drain} />
+        </div>
         <Link href="/resources" className={s.cardLink}>
           Charts, sleep and everything logged ›
         </Link>

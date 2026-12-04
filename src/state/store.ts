@@ -279,6 +279,8 @@ interface Actions {
   /** Move the user up a stage if every gate signal passes. Returns the new stage if it changed. */
   checkStageUp(): Stage | null;
   updateSettings(patch: Partial<Settings>): void;
+  /** Resources: clear today's running-task drain so far (a task left running by mistake). */
+  resetDrain(): void;
 
   log(event: MiosEventInput): void;
   importData(json: string): Result<void>;
@@ -909,6 +911,13 @@ export const useMios = create<MiosStore>()(
 
         updateSettings(patch) {
           set((s) => ({ settings: { ...s.settings, ...patch } }));
+        },
+
+        resetDrain() {
+          const keep = Date.now() - 30 * 86_400_000;
+          set((s) => ({
+            settings: { ...s.settings, drainResets: [...(s.settings.drainResets ?? []).filter((r) => Date.parse(r) > keep), now()] },
+          }));
         },
 
         log(event) {

@@ -15,6 +15,7 @@ import {
   type Wrap,
   activeEffects,
   daySeries,
+  drainAt,
   chartTime,
   levelsAt,
   PRESETS_BY_ID,
@@ -113,14 +114,19 @@ export const useGate = (now: string) => {
   }, [events, stage, startedAt, now]);
 };
 
+const resetTimes = (resets: readonly string[] | undefined): number[] => (resets ?? []).map((r) => Date.parse(r));
+
 /** C1: resource levels now, today's curve, and what's still working. */
 export const useResources = (now: string, day?: number) => {
   const entries = useMios((s) => s.resourceEntries);
   const tolerances = useMios((s) => s.tolerances);
   const events = useMios((s) => s.events);
+  const resets = useMios((s) => s.settings.drainResets);
   return useMemo(() => {
-    const t = chartTime(Date.parse(now), entries, events);
-    const input = { entries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, t) };
+    const drainResets = resetTimes(resets);
+    // A reset just made counts as now, like a fresh log (the clock refreshes once a minute).
+    const t = Math.max(chartTime(Date.parse(now), entries, events), ...drainResets);
+    const input = { entries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, t), drainResets };
     const dayStart = day ?? startOfDay(t);
     return {
       /** The time the charts are drawn at: the clock, or the latest log if newer. */
@@ -128,9 +134,11 @@ export const useResources = (now: string, day?: number) => {
       levels: levelsAt(input, t),
       series: daySeries(input, dayStart, 10),
       active: activeEffects(input, t),
+      /** Points running tasks have taken today so far, for "Reset the drain". */
+      drain: drainAt(input, t),
       dayStart,
     };
-  }, [entries, tolerances, events, now, day]);
+  }, [entries, tolerances, events, resets, now, day]);
 };
 
 /** D5: the current streak, derived from the event log. */
@@ -148,10 +156,16 @@ export const useDueRewards = (now: string) => {
 
 /** Build the cards for a reward from current data (D1, D3, D4). */
 export const makeWrap = (reward: Pick<DueReward, "key" | "kind" | "headline" | "from" | "to" | "milestone">): Wrap => {
-  const { events, resourceEntries, tolerances } = useMios.getState();
+  const { events, resourceEntries, tolerances, settings } = useMios.getState();
   const now = Date.now();
   const span = reward.to - reward.from;
-  const input = { entries: resourceEntries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, now) };
+  const input = {
+    entries: resourceEntries,
+    items: PRESETS_BY_ID,
+    tolerances,
+    intervals: runningIntervals(events, now),
+    drainResets: resetTimes(settings.drainResets),
+  };
   const charts = averageLevels(input, reward.from, reward.to);
   return buildWrap({
     reward,

@@ -6,6 +6,7 @@ import {
   chartTime,
   curveAt,
   daySeries,
+  drainAt,
   levelsAt,
   runningIntervals,
   type ResourceEntry,
@@ -92,6 +93,24 @@ describe("resource levels", () => {
     const worked = levelsAt(input(e, { intervals }), T0 + 2 * H);
     expect(rested.focus - worked.focus).toBe(16);
     expect(rested.energy - worked.energy).toBe(12);
+  });
+
+  it("Reset the drain: drain before the reset stops counting that day; work after it drains as usual", () => {
+    const e = [entry("sleep", T0, 8)];
+    // A task left running from 8:00; reset at 12:00; still running at 14:00.
+    const intervals = [{ start: T0, end: T0 + 6 * H }];
+    const rested = levelsAt(input(e), T0 + 6 * H);
+    const forgotten = levelsAt(input(e, { intervals }), T0 + 6 * H);
+    const reset = levelsAt(input(e, { intervals, drainResets: [T0 + 4 * H] }), T0 + 6 * H);
+    expect(rested.focus - forgotten.focus).toBe(Math.min(48, rested.focus));
+    expect(rested.focus - reset.focus).toBe(16);
+    expect(drainAt(input(e, { intervals, drainResets: [T0 + 4 * H] }), T0 + 6 * H)).toEqual({ focus: 16, energy: 12 });
+    // Before the reset, the chart still shows the drain as it was.
+    expect(levelsAt(input(e, { intervals, drainResets: [T0 + 4 * H] }), T0 + 3 * H)).toEqual(levelsAt(input(e, { intervals }), T0 + 3 * H));
+    // A reset from yesterday doesn't touch today.
+    const tomorrow = T0 + 24 * H;
+    const next = [{ start: tomorrow, end: tomorrow + 2 * H }];
+    expect(drainAt(input([], { intervals: next, drainResets: [T0 + 4 * H] }), tomorrow + 2 * H)).toEqual({ focus: 16, energy: 12 });
   });
 
   it("rebuilds running intervals from task state events", () => {
