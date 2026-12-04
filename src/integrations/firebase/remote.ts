@@ -6,8 +6,13 @@ import {
   doc,
   enableNetwork,
   getDocsFromServer,
+  limit,
   onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
+  Timestamp,
+  where,
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -126,3 +131,93 @@ export const listen = (
     },
     onError,
   );
+
+// ---------------------------------------------------------------------------
+// Backups: users/{uid}/backups/{id}, its JSON split over parts/{0,1,…}
+// ---------------------------------------------------------------------------
+
+/** Every collection's items (id → JSON), as saved in a backup. */
+export type BackupData = Record<string, Record<string, string>>;
+
+export interface BackupInfo {
+  id: string;
+  /** When it was saved (ms). */
+  at: number;
+  reason: string;
+  /** How many items of each kind it holds. */
+  counts: Record<string, number>;
+}
+
+/** How long a backup is kept. The security rules use the same number. */
+export const BACKUP_KEEP_DAYS = 14;
+
+/** Characters per part: a document holds at most 1 MiB, and a character takes up to 3 bytes. */
+const PART_CHARS = 300_000;
+
+const backups = (uid: string) => collection(firestore(), "users", uid, "backups");
+
+/** Split text into parts, never between the two halves of an emoji. */
+const split = (text: string): string[] => {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let end = Math.min(i + PART_CHARS, text.length);
+    const last = text.charCodeAt(end - 1);
+    if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
+    parts.push(text.slice(i, end));
+    i = end;
+  }
+  return parts.length ? parts : [""];
+};
+
+/** Save a backup, all of it or nothing. It can't be changed afterwards. */
+export const saveBackup = async (uid: string, data: BackupData, reason: string): Promise<void> => {
+  const parts = split(JSON.stringify(data));
+  const counts = Object.fromEntries(Object.entries(data).map(([name, items]) => [name, Object.keys(items).length]));
+  const ref = doc(backups(uid));
+  const batch = writeBatch(firestore());
+  batch.set(ref, { at: serverTimestamp(), reason, parts: parts.length, counts });
+  parts.forEach((d, i) => batch.set(doc(ref, "parts", String(i)), { at: serverTimestamp(), d }));
+  await batch.commit();
+};
+
+/** The saved backups, newest first. */
+export const listBackups = async (uid: string, max = 30): Promise<BackupInfo[]> => {
+  const snap = await getDocsFromServer(query(backups(uid), orderBy("at", "desc"), limit(max)));
+  return snap.docs.map((d) => ({
+    id: d.id,
+    at: (d.get("at") as Timestamp | null)?.toMillis() ?? 0,
+    reason: String(d.get("reason") ?? ""),
+    counts: (d.get("counts") as Record<string, number> | undefined) ?? {},
+  }));
+};
+
+/** One backup's data. */
+export const readBackup = async (uid: string, id: string): Promise<BackupData> => {
+  const snap = await getDocsFromServer(collection(doc(backups(uid), id), "parts"));
+  const parts = snap.docs.sort((a, b) => Number(a.id) - Number(b.id)).map((d) => String(d.get("d") ?? ""));
+  return JSON.parse(parts.join("")) as BackupData;
+};
+
+/** Delete one backup and its parts (the rules allow it once it's old enough, or right after signing in again). */
+const deleteBackup = async (uid: string, id: string) => {
+  const ref = doc(backups(uid), id);
+  const parts = await getDocsFromServer(collection(ref, "parts"));
+  const batch = writeBatch(firestore());
+  for (const p of parts.docs) batch.delete(p.ref);
+  batch.delete(ref);
+  await batch.commit();
+};
+
+/** Delete backups past their 14 days (with an hour's margin, so a slow clock isn't refused). */
+export const deleteOldBackups = async (uid: string): Promise<void> => {
+  const cutoff = Timestamp.fromMillis(Date.now() - BACKUP_KEEP_DAYS * 86_400_000 - 3_600_000);
+  const snap = await getDocsFromServer(query(backups(uid), where("at", "<", cutoff)));
+  for (const d of snap.docs) await deleteBackup(uid, d.id);
+};
+
+/** Delete every backup (deleting the account, right after confirming it's really them). */
+export const deleteAllBackups = async (uid: string): Promise<void> => {
+  const snap = await getDocsFromServer(backups(uid));
+  for (const d of snap.docs) await deleteBackup(uid, d.id);
+};

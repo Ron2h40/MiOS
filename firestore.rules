@@ -3,8 +3,8 @@ rules_version = '2';
 // MiOS sync. Each person's data lives under users/{uid}/{collection}/{item},
 // and only that person can read or write it, once their email is verified.
 // An account with Google linked counts as verified, however it signed in this
-// time (Google, or a password added to the Google account). Everything else
-// is closed.
+// time (Google, or a password added to the Google account). Backups, below,
+// can't be changed or deleted early. Everything else is closed.
 //
 // The collection names must match SYNCED_COLLECTIONS in
 // src/state/syncCollections.ts. Paste this file into the Firebase console:
@@ -36,6 +36,36 @@ service cloud.firestore {
     match /users/{uid}/{collection}/{item} {
       allow read, delete: if isOwner(uid) && knownCollection(collection);
       allow create, update: if isOwner(uid) && knownCollection(collection) && validItem();
+    }
+
+    // Backups: users/{uid}/backups/{backup}, its JSON split over parts/{n}.
+    // Saved once and never changed. Deleted only after 14 days (BACKUP_KEEP_DAYS
+    // in src/integrations/firebase/remote.ts), or right after signing in again
+    // (deleting the account confirms it's really them first), so a broken or
+    // wiped device can't erase them.
+    function canDeleteBackup() {
+      return resource.data.at < request.time - duration.value(14, 'd')
+        || request.auth.token.auth_time > request.time.toMillis() / 1000 - 300;
+    }
+
+    match /users/{uid}/backups/{backup} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['at', 'reason', 'parts', 'counts'])
+        && request.resource.data.at == request.time
+        && request.resource.data.reason is string
+        && request.resource.data.parts is int
+        && request.resource.data.counts is map;
+      allow delete: if isOwner(uid) && canDeleteBackup();
+
+      match /parts/{part} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['at', 'd'])
+          && request.resource.data.at == request.time
+          && request.resource.data.d is string;
+        allow delete: if isOwner(uid) && canDeleteBackup();
+      }
     }
   }
 }

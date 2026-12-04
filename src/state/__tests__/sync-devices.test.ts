@@ -19,7 +19,8 @@ const fake = vi.hoisted(() => {
     return c;
   };
   const unavailable = () => Object.assign(new Error("offline"), { code: "unavailable" });
-  return { cols, listeners, state, col, unavailable };
+  const backups: { id: string; at: number; reason: string; data: Record<string, Record<string, string>> }[] = [];
+  return { cols, listeners, state, col, unavailable, backups };
 });
 
 vi.mock("@/integrations/firebase/remote", () => ({
@@ -40,6 +41,21 @@ vi.mock("@/integrations/firebase/remote", () => ({
     return [];
   },
   isDenied: (e: unknown) => (e as { code?: string })?.code === "permission-denied",
+  saveBackup: async (_uid: string, data: Record<string, Record<string, string>>, reason: string) => {
+    if (fake.state.offline) throw fake.unavailable();
+    fake.backups.push({ id: `b${fake.backups.length}`, at: Date.now(), reason, data: JSON.parse(JSON.stringify(data)) });
+  },
+  listBackups: async (_uid: string, max = 30) =>
+    [...fake.backups]
+      .sort((a, b) => b.at - a.at)
+      .slice(0, max)
+      .map(({ id, at, reason, data }) => ({ id, at, reason, counts: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, Object.keys(v).length])) })),
+  readBackup: async (_uid: string, id: string) => fake.backups.find((b) => b.id === id)!.data,
+  deleteOldBackups: async () => {
+    const cutoff = Date.now() - 14 * 86_400_000 - 3_600_000;
+    for (let i = fake.backups.length - 1; i >= 0; i--) if (fake.backups[i].at < cutoff) fake.backups.splice(i, 1);
+  },
+  deleteAllBackups: async () => void fake.backups.splice(0),
   listen: (_uid: string, name: string, on: (c: { id: string; v: string | null }[]) => void) => {
     let set = fake.listeners.get(name);
     if (!set) fake.listeners.set(name, (set = new Set()));
@@ -84,7 +100,7 @@ Object.assign(globalThis, {
   document: { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} },
 });
 
-const { allowMassDelete, chooseFirstSync, deleteAccount, forgetLocalData, retrySync, startAccountWatch, useAccount } = await import("../account");
+const { accountBackups, backupBeforeBigChange, chooseFirstSync, deleteAccount, forgetLocalData, restoreBackup, retrySync, startAccountWatch, useAccount } = await import("../account");
 const { ensureToken, googleReady } = await import("../google");
 const { hasValidToken, forgetGoogleToken } = await import("@/integrations/google/client");
 const { PassGoneError } = await import("@/integrations/google/renew");
@@ -148,6 +164,7 @@ beforeEach(() => {
   fake.cols.clear();
   fake.listeners.clear();
   fake.state.offline = false;
+  fake.backups.splice(0);
   storage.clear();
   st().reset();
   useAi.getState().reset();
@@ -493,11 +510,12 @@ describe("signing in, out and away", () => {
 });
 
 describe("a copy that was cleared or replaced never wipes the account", () => {
-  const five = () => ["A", "B", "C", "D", "E", "F"].map((t) => add(t));
+  const six = () => ["A", "B", "C", "D", "E", "F"].map((t) => add(t));
+  const reasons = () => fake.backups.map((b) => b.reason);
 
   it("signed out in another tab: this tab stops before it reads the cleared copy", async () => {
     await signIn();
-    five();
+    six();
     await settle();
     expect(fake.col("tasks").size).toBe(6);
     // Another tab signs out (clears whose copy this is), then loads example tasks as a guest.
@@ -510,111 +528,153 @@ describe("a copy that was cleared or replaced never wipes the account", () => {
     expect(useAccount.getState().phase).toBe("off");
   });
 
-  it("most tasks gone from this browser at once: sync pauses instead of deleting them", async () => {
+  it("deleting most tasks at once goes through, after a backup of the account", async () => {
     await signIn();
-    five();
+    six();
     await settle();
+    expect(fake.backups).toHaveLength(0); // the account was empty when sync started: nothing to back up
     st().reset();
     await settle();
-    expect(fake.col("tasks").size).toBe(6);
-    expect(useAccount.getState().phase).toBe("error");
-    expect(useAccount.getState().message).toMatch(/Sync paused/);
+    expect(fake.col("tasks").size).toBe(0);
+    expect(useAccount.getState().phase).toBe("synced");
+    expect(reasons()).toEqual(["Before deleting 6 tasks"]);
+    expect(Object.keys(fake.backups[0].data.tasks)).toHaveLength(6);
+    expect(useAccount.getState().notice).toMatch(/Restore a backup/);
   });
 
-  it("deleting a few tasks still syncs", async () => {
+  it("deleting a few tasks saves no extra backup", async () => {
     await signIn();
-    const [a, b] = five();
+    const [a, b] = six();
     await settle();
     st().deleteTask(a.id);
     st().deleteTask(b.id);
     await settle();
     expect(fake.col("tasks").size).toBe(4);
-    expect(useAccount.getState().phase).toBe("synced");
+    expect(fake.backups).toHaveLength(0);
   });
 
-  it("Erase everything says so first, and then it does delete", async () => {
+  it("Erase everything backs up first, once", async () => {
     await signIn();
-    five();
+    six();
     await settle();
-    allowMassDelete();
+    expect(await backupBeforeBigChange("Before Erase everything")).toBe(true);
     st().reset();
     await settle();
     expect(fake.col("tasks").size).toBe(0);
+    expect(reasons()).toEqual(["Before Erase everything"]);
   });
 
-  it("most tasks deleted elsewhere at once: this device keeps them and puts them back", async () => {
+  it("History emptying out on its own after 30 days syncs normally", async () => {
     await signIn();
-    const tasks = five();
+    for (const t of six()) st().deleteTask(t.id);
+    await settle();
+    expect(fake.col("archive").size).toBe(6);
+    st().purgeArchived(st().archive[0].task.id);
+    useMios.setState({ archive: [] });
+    await settle();
+    expect(fake.col("archive").size).toBe(0);
+    expect(useAccount.getState().phase).toBe("synced");
+  });
+
+  it("most tasks deleted on another device: deleted here too, after a backup of this device's copy", async () => {
+    await signIn();
+    const tasks = six();
     await settle();
     other.removeAll(
       "tasks",
       tasks.map((t) => t.id),
     );
     await settle();
-    expect(st().tasks).toHaveLength(6);
-    expect(fake.col("tasks").size).toBe(6);
-    expect(useAccount.getState().notice).toMatch(/put them back/);
+    expect(st().tasks).toHaveLength(0);
+    expect(reasons()).toEqual(["This device's copy, before another device deleted 6 tasks"]);
+    expect(Object.keys(fake.backups[0].data.tasks)).toHaveLength(6);
   });
 
-  it("opening a device that still has the tasks after the account lost them puts them back", async () => {
+  it("a device opened long after normal deletions elsewhere takes them, and keeps its settings in step", async () => {
     await signIn();
-    const tasks = five();
+    const tasks = six();
+    st().updateSettings({ runningCap: 2 });
     await settle();
     stopWatch?.();
-    // While this device was closed, the account lost its tasks and got an example instead.
     for (const t of tasks) fake.col("tasks").delete(t.id);
-    other.quietPut("tasks", "ex", { ...tasks[0], id: "ex", title: "Example" });
+    fake.col("meta").set("settings", JSON.stringify({ ...st().settings, runningCap: 3 }));
+    tick(60 * 24);
     stopWatch = startAccountWatch();
     fake.state.account!(ME);
     await settle();
-    expect(st().tasks).toHaveLength(7);
-    expect(fake.col("tasks").size).toBe(7);
+    expect(st().tasks).toHaveLength(0);
+    expect(st().settings.runningCap).toBe(3);
+    expect(reasons().sort()).toEqual(["Daily backup", "This device's copy, before syncing the deletion of 6 tasks"]);
+  });
+});
+
+describe("backups", () => {
+  const reopen = async () => {
+    stopWatch?.();
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+  };
+
+  it("one a day, from the account as it was before this device synced", async () => {
+    other.quietPut("tasks", "acct", { ...add("x"), id: "acct", title: "From the account" });
+    st().reset();
+    await signIn();
+    expect(fake.backups.map((b) => b.reason)).toEqual(["Daily backup"]);
+    await reopen();
+    expect(fake.backups).toHaveLength(1);
+    tick(60 * 24);
+    await reopen();
+    expect(fake.backups).toHaveLength(2);
   });
 
-  it("after the tasks came back, a device with the rest puts back activity, logs, calendars, AI notes and settings", async () => {
+  it("backups past 14 days are dropped", async () => {
+    other.quietPut("tasks", "acct", { ...add("x"), id: "acct", title: "From the account" });
+    st().reset();
     await signIn();
-    five();
-    for (let i = 0; i < 6; i++) st().logResource("water");
-    st().importCalendar({
-      fileName: "work.ics",
-      events: [{ key: "standup|1", uid: "standup", title: "Standup", start: new Date(2026, 10, 30, 10).toISOString(), end: new Date(2026, 10, 30, 10, 15).toISOString(), allDay: false, recurring: false, sourceId: "x" }],
-    });
+    tick(60 * 24 * 15);
+    await reopen();
+    // Only today's is left: the first one is past its 14 days.
+    expect(fake.backups).toHaveLength(1);
+    expect(fake.backups[0].at).toBeGreaterThan(Date.now() - 86_400_000);
+  });
+
+  it("restoring puts back every kind of data, everywhere, after backing up the data as it is", async () => {
+    await signIn();
+    ["A", "B"].forEach((t) => add(t));
+    st().logResource("water");
     st().updateSettings({ runningCap: 2 });
     useAi.getState().recordAnalysis({ summary: "Steady week.", notes: [] } as never, ["test"]);
     await settle();
-    stopWatch?.();
-    // While this device was closed: the tasks were already put back, but everything else was wiped
-    // and the settings reset to their defaults.
-    for (const name of ["events", "resources", "calendarSources", "calendarEvents", "aiLog"]) fake.col(name).clear();
-    fake.col("meta").set("settings", JSON.stringify({ ...st().settings, runningCap: 1 }));
-    stopWatch = startAccountWatch();
-    fake.state.account!(ME);
+    expect(await backupBeforeBigChange("Test")).toBe(true);
+    const [saved] = await accountBackups();
+
+    // Then it all goes wrong.
+    st().reset();
+    useAi.getState().reset();
+    add("Example");
     await settle();
-    expect(st().resourceEntries).toHaveLength(6);
-    expect(fake.col("resources").size).toBe(6);
-    expect(fake.col("events").size).toBeGreaterThan(0);
-    expect(fake.col("calendarSources").size).toBe(1);
-    expect(fake.col("calendarEvents").size).toBe(1);
-    expect(fake.col("aiLog").size).toBe(1);
+    expect(fake.col("resources").size).toBe(0);
+
+    tick(5);
+    await restoreBackup(saved.id);
+    await settle();
+    expect(st().tasks.map((t) => t.title).sort()).toEqual(["A", "B"]);
+    expect(st().resourceEntries).toHaveLength(1);
     expect(st().settings.runningCap).toBe(2);
-    expect(remote<{ runningCap: number }>("meta", "settings")?.runningCap).toBe(2);
-    expect(useAccount.getState().notice).toMatch(/resource logs/);
+    expect(useAi.getState().log).toHaveLength(1);
+    expect([...fake.col("tasks").values()].map((v) => JSON.parse(v).title).sort()).toEqual(["A", "B"]);
+    expect(fake.col("resources").size).toBe(1);
+    expect(fake.backups.map((b) => b.reason)).toContain("Before restoring a backup");
+    expect(useAccount.getState().phase).toBe("synced");
   });
 
-  it("a few things deleted on another device while this one was closed stay deleted", async () => {
+  it("offline, Erase everything is told the backup couldn't be saved", async () => {
     await signIn();
-    const [a] = five();
-    st().logResource("water");
+    add("A");
     await settle();
-    stopWatch?.();
-    fake.col("tasks").delete(a.id);
-    fake.col("resources").clear();
-    stopWatch = startAccountWatch();
-    fake.state.account!(ME);
-    await settle();
-    expect(task(a.id)).toBeUndefined();
-    expect(st().resourceEntries).toHaveLength(0);
-    expect(useAccount.getState().notice).toBeUndefined();
+    fake.state.offline = true;
+    expect(await backupBeforeBigChange("Before Erase everything")).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import { accountRefreshed, deleteAccount, useAccount } from "@/state/account";
 import { Button, Card, Dialog } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { PasswordField } from "./PasswordField";
+import { RestoreBackupDialog } from "./RestoreBackup";
 import s from "./account.module.css";
 
 /** Settings: who's signed in, and the way out. Shown only when signed in. */
@@ -13,6 +14,7 @@ export function AccountCard() {
   const account = useAccount((st) => st.account);
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   if (!account) return null;
   return (
     <Card title="Account" hint="Signed in, so your data also lives in your account and follows you to other devices.">
@@ -28,11 +30,13 @@ export function AccountCard() {
       )}
       <div className={s.cardActions}>
         {account.provider === "google" && !account.hasPassword && <Button onClick={() => setAdding(true)}>Add a password</Button>}
+        {account.verified && <Button onClick={() => setRestoring(true)}>Restore a backup</Button>}
         <Button variant="danger" onClick={() => setDeleting(true)}>
           Delete my account
         </Button>
       </div>
       {adding && <AddPasswordDialog onClose={() => setAdding(false)} />}
+      {restoring && <RestoreBackupDialog onClose={() => setRestoring(false)} />}
       {deleting && <DeleteAccountDialog onClose={() => setDeleting(false)} />}
     </Card>
   );

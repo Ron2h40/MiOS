@@ -6,7 +6,7 @@ import { aiAccessNotice } from "@/ai/access";
 import { plainNames } from "@/ai/backgroundLog";
 import { AccountCard } from "@/features/account/DeleteAccount";
 import { AiDisclosureText } from "@/features/ai/AiDisclosure";
-import { allowMassDelete, useAccount } from "@/state/account";
+import { backupBeforeBigChange, useAccount } from "@/state/account";
 import { useAi } from "@/state/ai";
 import { exportSnapshot, useMios } from "@/state/store";
 import { Button, Card, Empty } from "@/ui/primitives";
@@ -37,9 +37,14 @@ export function SettingsScreen() {
     URL.revokeObjectURL(a.href);
   };
 
+  /** Back up the account before a big change; if that fails, ask before going ahead. */
+  const backupFirst = async (reason: string, action: string) =>
+    (await backupBeforeBigChange(reason)) ||
+    confirm(`MiOS couldn't save a backup of your account first (no connection?). ${action} anyway?`);
+
   const upload = async (file: File) => {
-    // Importing replaces the data on purpose, which can delete a lot from the account.
-    allowMassDelete();
+    // Importing replaces the data, which can delete a lot from the account.
+    if (!(await backupFirst("Before Import JSON", "Import"))) return;
     const r = importData(await file.text());
     toast(r.ok ? "Data imported." : r.error, r.ok ? "info" : "warn");
   };
@@ -181,10 +186,11 @@ export function SettingsScreen() {
           <Button onClick={() => fileRef.current?.click()}>Import JSON</Button>
           <Button
             variant="danger"
-            onClick={() => {
+            onClick={async () => {
               const where = synced ? "in your account and on every device" : "in this browser";
-              if (!confirm(`Erase all tasks, stats, AI notes and settings ${where}? This can't be undone.`)) return;
-              allowMassDelete();
+              const undo = synced ? " MiOS saves a backup first, which you can restore for 14 days." : " This can't be undone.";
+              if (!confirm(`Erase all tasks, stats, AI notes and settings ${where}?${undo}`)) return;
+              if (!(await backupFirst("Before Erase everything", "Erase"))) return;
               reset();
               useAi.getState().reset();
             }}

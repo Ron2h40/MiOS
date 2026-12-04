@@ -6,8 +6,23 @@ import { confirmItsYou, deleteSignIn, watchAccount, type Account } from "@/integ
 import { firebaseConfigured } from "@/integrations/firebase/client";
 import { forgetGoogleToken } from "@/integrations/google/client";
 import { revokePass } from "@/integrations/google/renew";
-import { hashOf, reconcile, type Base, type Merge } from "@/integrations/firebase/reconcile";
-import { deleteAll, isDenied, listen, readAll, reconnect, writeAll, type RemoteChange } from "@/integrations/firebase/remote";
+import { hashOf, reconcile, type Base, type Plan } from "@/integrations/firebase/reconcile";
+import {
+  deleteAll,
+  deleteAllBackups,
+  deleteOldBackups,
+  isDenied,
+  listBackups,
+  listen,
+  readAll,
+  readBackup,
+  reconnect,
+  saveBackup,
+  writeAll,
+  type BackupData,
+  type BackupInfo,
+  type RemoteChange,
+} from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
 import { googleAccounts, useMios, type MiosData } from "./store";
 import { AI_COLLECTIONS, MIOS_COLLECTIONS, SYNCED_COLLECTIONS, type AiData, type Collection } from "./syncCollections";
@@ -30,7 +45,7 @@ interface AccountState {
   /** First sign-in on a browser that already has data, when the account has data too. */
   choice?: { localTasks: number; remoteTasks: number };
   lastSyncedAt?: string;
-  /** Something sync did on its own that the person should know about (data put back). */
+  /** Something sync did on its own that the person should know about (a backup it saved). */
   notice?: string;
   /** Syncing this account on this browser for the first time: its data is on its way. */
   firstSync?: boolean;
@@ -55,11 +70,15 @@ const BASE_KEY = "mios:sync:v1";
  */
 const OWNER_KEY = "mios:sync-owner";
 
-const ownerOf = (): string | null => {
+/** Storage refused the record (blocked or full): then the check can't work, so it doesn't stop sync. */
+let ownerUnknown = false;
+
+const ownsCopy = (uid: string): boolean => {
+  if (ownerUnknown) return true;
   try {
-    return localStorage.getItem(OWNER_KEY);
+    return localStorage.getItem(OWNER_KEY) === uid;
   } catch {
-    return null;
+    return true;
   }
 };
 
@@ -67,31 +86,22 @@ const setOwner = (uid: string | null) => {
   try {
     if (uid) localStorage.setItem(OWNER_KEY, uid);
     else localStorage.removeItem(OWNER_KEY);
+    ownerUnknown = false;
   } catch {
-    // Storage blocked: the guards below still stop mass deletions.
+    ownerUnknown = uid !== null;
   }
 };
 
 /**
- * Safety net for the person's own records. A sync that would delete at least
- * half of one kind (and at least MASS_MIN) in one go is almost always a
- * mistake (a copy that was cleared or replaced), not the person deleting
- * things one by one. Erase everything and Import JSON say so first
- * (allowMassDelete). Left out: calendars and their items, which removing or
- * disconnecting a calendar deletes in bulk on purpose, and AI notes, which
- * "Clear what MiOS has learned" deletes at once.
+ * A sync that deletes at least half of one kind of the person's records (and
+ * at least MASS_MIN) at once saves a backup first, so it can be undone from
+ * Settings. Nothing is blocked: it may well be on purpose. Calendars and AI
+ * notes are left out, since removing a calendar or clearing what MiOS learned
+ * deletes them in bulk as a matter of course.
  */
 const GUARDED = new Set(["tasks", "events", "archive", "repeats", "resources", "wraps", "meds", "medLogs"]);
-/** Collections of single values (settings…): never deleted, but a cleared copy resets them to defaults. */
-const SINGLES = new Set(["meta", "aiMeta"]);
 const MASS_MIN = 5;
 const isMass = (deleting: number, total: number) => deleting >= MASS_MIN && deleting >= total / 2;
-
-/** The next save may delete a lot on purpose (Erase everything, Import JSON). */
-let massDeleteAllowedUntil = 0;
-export const allowMassDelete = () => {
-  massDeleteAllowedUntil = Date.now() + 10_000;
-};
 
 /** `base`: a fingerprint of every item. `text`: the full JSON, for collections that merge field by field. */
 type BaseStore = { uid: string; base: Record<string, Record<string, string>>; text?: Record<string, Record<string, string>> };
@@ -210,7 +220,7 @@ const syncedText = (s: Session, name: string, id: string): string | undefined =>
 /** Send this browser's changes (since the last sync) to the account. */
 const flush = async (s: Session): Promise<void> => {
   if (s.stopped) return;
-  if (ownerOf() !== s.uid) return abandon(s);
+  if (!ownsCopy(s.uid)) return abandon(s);
   if (s.flushing) {
     s.again = true;
     return;
@@ -229,15 +239,14 @@ const flush = async (s: Session): Promise<void> => {
         for (const id of base.keys()) if (!local.has(id)) changes.set(id, null);
         if (!changes.size) continue;
         // Checked again right before writing: another tab may have signed out meanwhile.
-        if (ownerOf() !== s.uid) return abandon(s);
+        if (!ownsCopy(s.uid)) return abandon(s);
         const deleting = [...changes.values()].filter((v) => v === null).length;
-        if (GUARDED.has(c.name) && isMass(deleting, base.size) && Date.now() > massDeleteAllowedUntil) {
-          stop();
-          set({
-            phase: "error",
-            message: `Sync paused: this browser was about to delete ${deleting} of your ${LABEL[c.name] ?? c.name} from your account at once, so MiOS stopped to keep them safe. Your account wasn't changed; Try again keeps everything from both.`,
-          });
-          return;
+        if (GUARDED.has(c.name) && isMass(deleting, base.size) && !backedUpJustNow()) {
+          const what = `${deleting} ${LABEL[c.name] ?? c.name}`;
+          if (await backupAccount(s.uid, `Before deleting ${what}`)) {
+            set({ notice: `MiOS saved a backup before deleting ${what}. Settings → Account → Restore a backup brings them back.` });
+          }
+          if (s.stopped) return;
         }
         if (!wrote) set({ phase: "saving" });
         wrote = true;
@@ -273,19 +282,13 @@ const schedule = (s: Session) => {
 /** Another device changed something: take it, unless this browser has an unsaved change to the same item. */
 const onRemote = (s: Session, side: Side<unknown>, c: Collection<unknown>, changes: RemoteChange[]) => {
   if (s.stopped) return;
-  if (ownerOf() !== s.uid) return abandon(s);
+  if (!ownsCopy(s.uid)) return abandon(s);
   const local = c.read(side.get());
   const base = baseOf(s, c.name);
-  // Most of this kind of data deleted elsewhere at once: keep this device's copy and put it back.
-  const gone = changes.filter((ch) => ch.v === null && local.has(ch.id)).map((ch) => ch.id);
-  if (GUARDED.has(c.name) && isMass(gone.length, local.size)) {
-    for (const id of gone) {
-      base.delete(id);
-      s.text.get(c.name)?.delete(id);
-    }
-    changes = changes.filter((ch) => !(ch.v === null && local.has(ch.id)));
-    restored(gone.length, c.name);
-    schedule(s);
+  // Most of this kind of data deleted elsewhere at once: keep a backup of this device's copy first.
+  const gone = changes.filter((ch) => ch.v === null && local.has(ch.id)).length;
+  if (GUARDED.has(c.name) && isMass(gone, local.size) && !backedUpJustNow()) {
+    void saveSafely(s.uid, localData(), `This device's copy, before another device deleted ${gone} ${LABEL[c.name] ?? c.name}`);
   }
   const toLocal = new Map<string, string | null>();
   let pending = false;
@@ -401,42 +404,37 @@ const start = async (uid: string): Promise<void> => {
       }
     }
 
-    const planFor = (side: Side<unknown>, c: Collection<unknown>) =>
-      reconcile(c.read(side.get()), remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name));
-
-    // Was one side wiped since the last sync (most of some kind of data deleted at once: a copy that was
-    // cleared or replaced)? Then nothing is deleted anywhere: every kind of data keeps everything from
-    // both sides, and settings come from the side that wasn't wiped.
-    let wiped: "account" | "browser" | null = null;
-    if (!replaceLocal && Date.now() > massDeleteAllowedUntil) {
-      for (const side of SIDES) {
-        for (const c of side.collections) {
-          if (wiped || s.blocked.has(c.name) || !GUARDED.has(c.name)) continue;
-          const plan = planFor(side, c);
-          const goneThere = [...plan.toLocal.values()].filter((v) => v === null).length;
-          const goneHere = [...plan.toRemote.values()].filter((v) => v === null).length;
-          if (isMass(goneThere, c.read(side.get()).size)) wiped = "account";
-          else if (isMass(goneHere, remote.get(c.name)?.size ?? 0)) wiped = "browser";
-        }
+    // The day's backup, of the account as it was before this device changes anything.
+    void dailyBackup(uid, remote);
+    const plans = new Map<string, Plan>();
+    for (const side of SIDES) {
+      for (const c of side.collections) {
+        if (s.blocked.has(c.name)) continue;
+        plans.set(c.name, reconcile(c.read(side.get()), remote.get(c.name) ?? new Map(), (base.get(c.name) ?? new Map()) as Base, c.merge, text.get(c.name)));
       }
     }
-    const putBack: string[] = [];
+    // Most of some kind of data about to be deleted on one side: back that side up first.
+    const lost = (name: string, toward: "toLocal" | "toRemote") => [...(plans.get(name)?.[toward].values() ?? [])].filter((v) => v === null).length;
+    const here = localData();
+    const massLost = (toward: "toLocal" | "toRemote") =>
+      [...plans.keys()].find((name) => {
+        const size = toward === "toLocal" ? Object.keys(here[name] ?? {}).length : (remote.get(name)?.size ?? 0);
+        return GUARDED.has(name) && isMass(lost(name, toward), size);
+      });
+    const fromAccount = massLost("toRemote");
+    if (fromAccount && !replaceLocal) {
+      await backupAccount(uid, `Before deleting ${lost(fromAccount, "toRemote")} ${LABEL[fromAccount] ?? fromAccount}`, remote);
+    }
+    const fromHere = massLost("toLocal");
+    if (fromHere) {
+      await saveSafely(uid, here, `This device's copy, before syncing the deletion of ${lost(fromHere, "toLocal")} ${LABEL[fromHere] ?? fromHere}`);
+    }
+    if (s.stopped) return;
 
     for (const side of SIDES) {
       for (const c of side.collections) {
         if (s.blocked.has(c.name)) continue;
-        const local = c.read(side.get());
-        let plan = planFor(side, c);
-        if (wiped) {
-          const lost = [...(wiped === "account" ? plan.toLocal : plan.toRemote).values()].some((v) => v === null);
-          const survivor: Merge = wiped === "account" ? (l) => l : (_l, r) => r;
-          if (SINGLES.has(c.name)) {
-            plan = reconcile(local, remote.get(c.name) ?? new Map(), new Map(), survivor);
-          } else if (lost) {
-            plan = reconcile(local, remote.get(c.name) ?? new Map(), new Map(), c.merge);
-            putBack.push(LABEL[c.name] ?? c.name);
-          }
-        }
+        const plan = plans.get(c.name)!;
         if (plan.toLocal.size) side.set(c.apply(side.get(), plan.toLocal));
         if (plan.toRemote.size) {
           try {
@@ -463,14 +461,6 @@ const start = async (uid: string): Promise<void> => {
     }
     saveBase(uid, s.base, s.text);
     set({ firstSync: false });
-    if (putBack.length) {
-      set({
-        notice:
-          wiped === "account"
-            ? `Your account was missing ${inWords(putBack)} that this device still had, so MiOS put them back.`
-            : `This browser was missing ${inWords(putBack)} that your account still had, so MiOS brought them back.`,
-      });
-    }
     syncedState(s);
 
     for (const side of SIDES) {
@@ -519,16 +509,137 @@ const abandon = (s: Session) => {
   set({ phase: "off", message: undefined });
 };
 
-/** Say that MiOS kept data another device deleted all at once. */
-const restored = (n: number, name: string) => {
-  set({ notice: `Another device deleted ${n} of your ${LABEL[name] ?? name} at once, so MiOS kept this device's copy and put them back.` });
+// ---------------------------------------------------------------------------
+// Backups (kept in the account for 14 days; see firestore.rules)
+// ---------------------------------------------------------------------------
+
+/** One big deletion often spans several saves (and kinds of data): one backup covers them. */
+const BACKUP_GAP_MS = 2 * 60_000;
+let lastBackupAt = 0;
+const backedUpJustNow = () => Date.now() - lastBackupAt < BACKUP_GAP_MS;
+
+const toData = (maps: Maps): BackupData => Object.fromEntries([...maps].map(([name, items]) => [name, Object.fromEntries(items)]));
+
+/** This device's data, every kind. */
+const localData = (): BackupData => {
+  const out: BackupData = {};
+  for (const side of SIDES) for (const c of side.collections) out[c.name] = Object.fromEntries(c.read(side.get()));
+  return out;
+};
+
+/** Everything in the account right now, straight from the server (what the rules refuse is left out). */
+const readAccount = async (uid: string): Promise<Maps> => {
+  const reads = await Promise.allSettled(SYNCED_COLLECTIONS.map((name) => readAll(uid, name)));
+  const out: Maps = new Map();
+  reads.forEach((r, i) => {
+    if (r.status === "fulfilled") out.set(SYNCED_COLLECTIONS[i], r.value);
+    else if (!isDenied(r.reason)) throw r.reason;
+  });
+  return out;
+};
+
+/** Save a backup; false if it couldn't be (offline, or the rules for backups aren't published yet). */
+const saveSafely = async (uid: string, data: BackupData, reason: string): Promise<boolean> => {
+  lastBackupAt = Date.now();
+  try {
+    await saveBackup(uid, data, reason);
+    return true;
+  } catch (e) {
+    console.warn("MiOS couldn't save a backup:", e);
+    lastBackupAt = 0;
+    return false;
+  }
+};
+
+/** Back up the account as it is (read now, unless already read). */
+const backupAccount = async (uid: string, reason: string, already?: Maps): Promise<boolean> => {
+  try {
+    return await saveSafely(uid, toData(already ?? (await readAccount(uid))), reason);
+  } catch (e) {
+    console.warn("MiOS couldn't read the account for a backup:", e);
+    return false;
+  }
+};
+
+const dayOf = (ms: number) => new Date(ms).toDateString();
+
+/** The first sync of the day saves that day's backup, then drops backups past their 14 days. */
+const dailyBackup = async (uid: string, remote: Maps): Promise<void> => {
+  const data = toData(remote); // now, before this sync changes anything
+  if (!Object.values(data).some((items) => Object.keys(items).length)) return;
+  try {
+    const [latest] = await listBackups(uid, 1);
+    if (latest && dayOf(latest.at) === dayOf(Date.now())) return;
+    if (await saveSafely(uid, data, "Daily backup")) await deleteOldBackups(uid);
+  } catch (e) {
+    console.warn("MiOS couldn't check the day's backup:", e);
+  }
+};
+
+/** Before something deletes a lot on purpose (Erase everything, Import JSON). True if saved, or nothing to save. */
+export const backupBeforeBigChange = async (reason: string): Promise<boolean> => {
+  const s = session;
+  if (!s || s.stopped) return true;
+  return backupAccount(s.uid, reason);
+};
+
+export type { BackupInfo };
+
+/** The account's saved backups, newest first. */
+export const accountBackups = async (): Promise<BackupInfo[]> => {
+  const s = session;
+  if (!s) throw new Error("Sign in and let MiOS sync first.");
+  return listBackups(s.uid);
+};
+
+/**
+ * Put a backup back, in the account and on this device (other devices follow).
+ * The data as it is now is backed up first, so a restore can be undone too.
+ * Kinds of data the backup doesn't have (added to MiOS later) are left as they are.
+ */
+export const restoreBackup = async (id: string): Promise<void> => {
+  const s = session;
+  if (!s || s.stopped) throw new Error("Sign in and let MiOS sync first.");
+  const uid = s.uid;
+  const [data, now] = await Promise.all([readBackup(uid, id), readAccount(uid)]);
+  if (!(await saveSafely(uid, toData(now), "Before restoring a backup"))) {
+    throw new Error("MiOS couldn't save a backup of your data as it is now, so nothing was restored. Check your connection and try again.");
+  }
+  stop();
+  const base: Maps = new Map();
+  const text: Maps = new Map();
+  for (const side of SIDES) {
+    for (const c of side.collections) {
+      const want = data[c.name];
+      if (!want || !now.has(c.name)) continue;
+      const wanted = new Map(Object.entries(want));
+      const diff = (have: Map<string, string>) => {
+        const changes = new Map<string, string | null>();
+        for (const [k, v] of wanted) if (have.get(k) !== v) changes.set(k, v);
+        for (const k of have.keys()) if (!wanted.has(k)) changes.set(k, null);
+        return changes;
+      };
+      const toRemote = diff(now.get(c.name)!);
+      if (toRemote.size) await writeAll(uid, c.name, toRemote);
+      const toLocal = diff(c.read(side.get()));
+      if (toLocal.size) side.set(c.apply(side.get(), toLocal));
+      base.set(c.name, new Map([...wanted].map(([k, v]) => [k, hashOf(v)])));
+      if (c.keepsBase) text.set(c.name, wanted);
+    }
+  }
+  // Kinds of data left alone keep their last sync.
+  const saved = loadSaved(uid);
+  for (const [name, ids] of saved?.base ?? []) if (!base.has(name)) base.set(name, ids);
+  for (const [name, ids] of saved?.text ?? []) if (!text.has(name)) text.set(name, ids);
+  saveBase(uid, base, text);
+  void start(uid);
 };
 
 const stop = () => {
   if (!session) return;
   session.stopped = true;
-  // A deliberate mass delete belongs to the session it was meant for.
-  massDeleteAllowedUntil = 0;
+  // A backup covers the big change of the session it was made in.
+  lastBackupAt = 0;
   clearTimeout(session.timer);
   session.stops.forEach((f) => f());
   session = null;
@@ -649,7 +760,15 @@ export const deleteAccount = async (password?: string): Promise<void> => {
     const g = useMios.getState().google;
     for (const pass of [g.pass, ...googleAccounts(g).map((a) => a.pass)]) if (pass) await revokePass(pass);
   }
-  if (account.verified) await deleteAll(account.uid, SYNCED_COLLECTIONS);
+  if (account.verified) {
+    await deleteAll(account.uid, SYNCED_COLLECTIONS);
+    // Allowed now because they just confirmed it's them (see firestore.rules).
+    try {
+      await deleteAllBackups(account.uid);
+    } catch (e) {
+      if (!isDenied(e)) throw e;
+    }
+  }
   await deleteSignIn();
   forgetLocalData();
 };
