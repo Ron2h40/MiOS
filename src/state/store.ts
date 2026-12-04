@@ -69,6 +69,7 @@ import {
   medDayOf,
   doseLogId,
   openDoseFor,
+  presetOfMed,
   type MedDose,
   minutesLate,
   cleanSteps,
@@ -954,7 +955,7 @@ export const useMios = create<MiosStore>()(
           // A daily medicine that is this preset: logging it here answers its dose, so the reminder goes away.
           const startHour = get().settings.medDayStartHour ?? 0;
           const day = medDayOf(Date.parse(entry.at), startHour);
-          const med = get().meds.find((m) => m.presetId === itemId && !m.removedAt && openDoseFor(m, day, get().medLogs, startHour));
+          const med = get().meds.find((m) => presetOfMed(m) === itemId && !m.removedAt && openDoseFor(m, day, get().medLogs, startHour));
           if (med) answerDose(med, openDoseFor(med, day, get().medLogs, startHour)!, day, entry.at, entry.id);
           return entry;
         },
@@ -997,7 +998,8 @@ export const useMios = create<MiosStore>()(
           // Without a dose (Log a dose, Taken earlier): it answers that day's open dose first, and is extra only after.
           const dose = doseId ? med.doses.find((d) => d.id === doseId) : openDoseFor(med, day, get().medLogs, startHour);
           // A preset medicine also moves the charts, like logging it in Resources.
-          const entry = med.presetId ? addEntry(med.presetId, { at: takenAt }) : undefined;
+          const presetId = presetOfMed(med);
+          const entry = presetId ? addEntry(presetId, { at: takenAt }) : undefined;
           return dose ? answerDose(med, dose, day, takenAt, entry?.id) : extraDose(med, day, takenAt, entry?.id);
         },
 

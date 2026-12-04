@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dayMark, medDayOf, todaysReminders } from "@/core";
+import { dayMark, medDayOf, medicinePresetFor, todaysReminders } from "@/core";
 import { describeEvent, isB8Trigger } from "@/ai/backgroundLog";
 import { exportSnapshot, useMios } from "../store";
 import { MIOS_COLLECTIONS } from "../syncCollections";
@@ -164,5 +164,42 @@ describe("a dose logged without its reminder", () => {
     const med = st().addMed({ name: "Allergy", doses: [{ id: "x", trigger: { kind: "anytime" } }], days: { kind: "daily" }, remind: false });
     vi.setSystemTime(at(10));
     expect(st().takeDose(med.id)!.doseId).toBeUndefined();
+  });
+});
+
+describe("which preset a medicine is, from its name", () => {
+  const id = (name: string) => medicinePresetFor(name)?.id;
+
+  it("brand names in any case, with or without the dose", () => {
+    expect(id("Concerta")).toBe("methylphenidate-er");
+    expect(id("  concerta ")).toBe("methylphenidate-er");
+    expect(id("Concerta 36 mg")).toBe("methylphenidate-er");
+    expect(id("Adderall XR 20mg")).toBe("amphetamine-xr");
+    expect(id("Adderall")).toBe("amphetamine-ir");
+  });
+
+  it("a small typo still finds it", () => {
+    expect(id("Conserta")).toBe("methylphenidate-er");
+    expect(id("Aderall")).toBe("amphetamine-ir");
+    expect(id("Ritalni")).toBe("methylphenidate-ir");
+  });
+
+  it("not a preset, or a generic name two presets share: tracking only", () => {
+    expect(id("Vitamin D")).toBeUndefined();
+    expect(id("Methylphenidate")).toBeUndefined();
+    expect(id("Iron")).toBeUndefined();
+    expect(id("")).toBeUndefined();
+  });
+
+  it("a medicine set up without the preset link still moves the charts when its name is a preset's", () => {
+    const med = st().addMed({ name: "conserta 36 mg", doses: [{ id: "am", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    vi.setSystemTime(at(8));
+    st().takeDose(med.id, "am");
+    expect(st().resourceEntries.map((e) => e.itemId)).toEqual(["methylphenidate-er"]);
+    // Logging the same preset in Resources answers its dose too.
+    st().reset();
+    const again = st().addMed({ name: "Conserta", doses: [{ id: "am", trigger: { kind: "time", at: "08:00" } }], days: { kind: "daily" }, remind: true });
+    st().logResource("methylphenidate-er");
+    expect(st().medLogs.map((l) => l.medId)).toEqual([again.id]);
   });
 });

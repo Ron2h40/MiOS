@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   isHm,
   medDayOf,
+  medicinePresetFor,
   RESOURCE_PRESETS,
   SCHEDULE_PRESETS,
   type DailyMed,
@@ -38,7 +39,9 @@ export function MedDialog({ med, onClose }: { med?: DailyMed; onClose: () => voi
   const [weekdays, setWeekdays] = useState<number[]>(med?.days.kind === "weekdays" ? med.days.days : [1, 2, 3, 4, 5]);
   const [remind, setRemind] = useState(med?.remind ?? true);
 
-  const presetMatch = MEDICINE_PRESETS.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+  const presetMatch = medicinePresetFor(name);
+  // Recognized from a generic name, a dose or a typo: say which preset it is.
+  const sameName = presetMatch?.name.toLowerCase() === name.trim().toLowerCase();
 
   const applyPreset = (id: string) => {
     setPreset(id);
@@ -114,7 +117,7 @@ export function MedDialog({ med, onClose }: { med?: DailyMed; onClose: () => voi
           />
           <span className={s.help}>
             {presetMatch
-              ? "A MiOS preset: logging it also moves your Focus chart, from its label data."
+              ? `${sameName ? "A MiOS preset" : `Recognized as ${presetMatch.name}, a MiOS preset`}: logging it also moves your Focus chart, from its label data.`
               : "Tracking only: it reminds and logs, and doesn't change your charts."}
           </span>
         </label>

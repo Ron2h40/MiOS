@@ -245,3 +245,67 @@ export const PRESETS_BY_ID: ReadonlyMap<string, ResourceItem> = new Map(RESOURCE
 
 export const MEDICINE_DISCLAIMER =
   "For personal tracking only. Not medical advice. Curves are rough shapes based on published prescribing information and averages from studies; your body may differ. Never change how you take a medicine because of this app. Talk to your prescriber.";
+
+// ---------------------------------------------------------------------------
+// Which preset a daily medicine is, from the name typed for it
+// ---------------------------------------------------------------------------
+
+/** Lower case, the dose dropped, punctuation as spaces: "Concerta 36 mg" → "concerta". */
+const normalizeName = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/\s+\d.*$/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/** How many letters to add, remove, change or swap with the next one to turn one word into the other. */
+const editDistance = (a: string, b: string): number => {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)));
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+};
+
+/** Every name a medicine preset goes by (brand, generic), each pointing at one preset only. */
+const MEDICINE_NAMES: ReadonlyMap<string, ResourceItem> = (() => {
+  const seen = new Map<string, ResourceItem | null>();
+  for (const p of RESOURCE_PRESETS) {
+    if (p.kind !== "medicine") continue;
+    const generic = p.detail?.split(",")[0] ?? "";
+    for (const n of new Set([p.name, generic, generic.split(" ")[0]].map(normalizeName).filter(Boolean))) {
+      // A name two presets share (methylphenidate) can't tell them apart.
+      seen.set(n, seen.has(n) && seen.get(n) !== p ? null : p);
+    }
+  }
+  return new Map([...seen].filter((e): e is [string, ResourceItem] => e[1] !== null));
+})();
+
+/**
+ * The medicine preset a typed name means: its brand or generic name, in any
+ * case, with or without the dose, or with a small typo. Undefined when it's
+ * none of them, or could be more than one.
+ */
+export const medicinePresetFor = (name: string): ResourceItem | undefined => {
+  const key = normalizeName(name);
+  if (!key) return undefined;
+  const exact = MEDICINE_NAMES.get(key);
+  if (exact) return exact;
+  const allowed = key.length >= 8 ? 2 : key.length >= 5 ? 1 : 0;
+  let best: ResourceItem | undefined;
+  let bestDistance = Infinity;
+  let tied = false;
+  for (const [n, p] of MEDICINE_NAMES) {
+    const d = editDistance(key, n);
+    if (d < bestDistance) [best, bestDistance, tied] = [p, d, false];
+    else if (d === bestDistance && p !== best) tied = true;
+  }
+  return bestDistance <= allowed && !tied ? best : undefined;
+};
+
+/** The preset a daily medicine is: chosen when it was set up, or recognized from its name. */
+export const presetOfMed = (med: { name: string; presetId?: string }): string | undefined =>
+  med.presetId ?? medicinePresetFor(med.name)?.id;
