@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportableEvents, mergeEvents, type CalendarEvent, type CalendarSource } from "@/core";
 import { makeTask, NOW } from "@/core/__tests__/fixtures";
 import { useMios } from "@/state/store";
@@ -110,7 +110,13 @@ describe("odd ids", () => {
 });
 
 describe("re-importing an export in the store", () => {
-  beforeEach(() => useMios.getState().reset());
+  // The store prunes calendar items by today's date: keep "today" at the fixtures' date.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    useMios.getState().reset();
+  });
+  afterEach(() => vi.useRealTimers());
 
   it("adds nothing and leaves no empty calendar behind", () => {
     const st = () => useMios.getState();
