@@ -407,7 +407,10 @@
   font-weight: 700;
 }
 
+/* Width 0 so the one-line list never widens the column; it fills what's left. */
 .dropNames {
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
   overflow: hidden;
   font-size: var(--text-xs);
