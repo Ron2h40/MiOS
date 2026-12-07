@@ -11,6 +11,7 @@ import {
   filterTimeline,
   finishedTasks,
   progressNumbers,
+  runningNow,
   RESOURCE_PRESETS,
   startOfLocalDay,
   TASK_MODES,
@@ -85,7 +86,9 @@ export function ActivityScreen() {
   const look = useMemo(() => taskLookup(tasks, archive, events), [tasks, archive, events]);
   const finished = useMemo(() => finishedTasks(tasks, archive), [tasks, archive]);
   const span = activityWindow(range, day);
-  const time = useMemo(() => timeOnTasks(range, day, events, look.mode, nowMs), [range, day, events, look, nowMs]);
+  // A task deleted while running isn't Running now, so its open run is dropped.
+  const isRunning = useMemo(() => runningNow(tasks), [tasks]);
+  const time = useMemo(() => timeOnTasks(range, day, events, look.mode, nowMs, isRunning), [range, day, events, look, nowMs, isRunning]);
   const thinking = useMemo(() => thinkingStats(events, finished, span.from, span.to), [events, finished, span.from, span.to]);
   const bodyData = useMemo(() => ({ entries, items: ITEMS, medLogs, meds, events }), [entries, medLogs, meds, events]);
 
@@ -161,7 +164,7 @@ export function ActivityScreen() {
             {range === "day" ? <BodyDayView day={day} data={bodyData} /> : <BodyWeekView day={day} data={bodyData} />}
           </Card>
 
-          <ProgressCard events={events} finished={finished} modeOf={look.mode} nowMs={nowMs} bodyData={bodyData} />
+          <ProgressCard events={events} finished={finished} modeOf={look.mode} isRunning={isRunning} nowMs={nowMs} bodyData={bodyData} />
         </div>
       </div>
     </div>
@@ -351,12 +354,14 @@ function ProgressCard({
   events,
   finished,
   modeOf,
+  isRunning,
   nowMs,
   bodyData,
 }: {
   events: ReturnType<typeof useMios.getState>["events"];
   finished: ReturnType<typeof finishedTasks>;
   modeOf: (id: string) => ReturnType<ReturnType<typeof taskLookup>["mode"]>;
+  isRunning: (taskId: string) => boolean;
   nowMs: number;
   bodyData: BodyData;
 }) {
@@ -369,6 +374,7 @@ function ProgressCard({
       events,
       finished,
       modeOf,
+      isRunning,
       streakDays: computeStreak(events, nowMs).current,
       body: bodyWeek(startOfLocalDay(nowMs), bodyData),
     });

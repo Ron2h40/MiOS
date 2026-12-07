@@ -1,4 +1,5 @@
 import type { MiosEvent } from "./events";
+import { runningSpans, type TaskSpan } from "./runningTime";
 import type { ArchivedTask } from "./history";
 import type { DailyMed, MedLog } from "./meds";
 import { TASK_MODES } from "./modes";
@@ -76,40 +77,8 @@ export type ModeMinutes = Record<TaskModeId, number>;
 
 const emptyModes = (): ModeMinutes => Object.fromEntries(TASK_MODES.map((m) => [m.id, 0])) as ModeMinutes;
 
-interface TaskInterval {
-  taskId: string;
-  start: number;
-  end: number;
-}
-
-/** When each task was Running, from its state changes. A task still running counts up to `now`. */
-export const runningSpans = (events: readonly MiosEvent[], now: number): TaskInterval[] => {
-  const open = new Map<string, number>();
-  const out: TaskInterval[] = [];
-  for (const e of events) {
-    const t = Date.parse(e.at);
-    if (e.type === "task_resumed") {
-      open.set(e.taskId, t);
-      continue;
-    }
-    if (e.type === "task_paused") {
-      if (open.has(e.taskId)) out.push({ taskId: e.taskId, start: open.get(e.taskId)!, end: t });
-      open.delete(e.taskId);
-      continue;
-    }
-    if (e.type !== "task_state_changed") continue;
-    if (e.to === "running") open.set(e.taskId, t);
-    else if (e.from === "running" && open.has(e.taskId)) {
-      out.push({ taskId: e.taskId, start: open.get(e.taskId)!, end: t });
-      open.delete(e.taskId);
-    }
-  }
-  for (const [taskId, start] of open) out.push({ taskId, start, end: now });
-  return out;
-};
-
 /** Minutes Running per bucket and mode. Parallel tasks each count, as on the charts. */
-export const runningByBucket = (spans: readonly TaskInterval[], edges: readonly number[], modeOf: (taskId: string) => TaskModeId | undefined): ModeMinutes[] => {
+export const runningByBucket = (spans: readonly TaskSpan[], edges: readonly number[], modeOf: (taskId: string) => TaskModeId | undefined): ModeMinutes[] => {
   const buckets = Array.from({ length: edges.length - 1 }, emptyModes);
   for (const s of spans) {
     const mode = modeOf(s.taskId);
@@ -132,8 +101,15 @@ export interface TimeSummary {
   compare: number | null;
 }
 
-export const timeOnTasks = (range: ActivityRange, day: number, events: readonly MiosEvent[], modeOf: (id: string) => TaskModeId | undefined, now: number): TimeSummary => {
-  const spans = runningSpans(events, now);
+export const timeOnTasks = (
+  range: ActivityRange,
+  day: number,
+  events: readonly MiosEvent[],
+  modeOf: (id: string) => TaskModeId | undefined,
+  now: number,
+  isRunning?: (taskId: string) => boolean,
+): TimeSummary => {
+  const spans = runningSpans(events, now, isRunning);
   const buckets = runningByBucket(spans, bucketEdges(range, day), modeOf);
   const byMode = emptyModes();
   for (const b of buckets) for (const m of TASK_MODES) byMode[m.id] += b[m.id];
@@ -367,6 +343,14 @@ const eventItem = (e: MiosEvent, i: number, look: TaskLookup): TimelineItem | nu
       return { ...base, kind: "task", mode: look.mode(e.taskId), text: `Paused ${quoted(look.title(e.taskId))}`, pill: { tone: "done", text: "Paused" } };
     case "task_resumed":
       return { ...base, kind: "task", mode: look.mode(e.taskId), text: `Resumed ${quoted(look.title(e.taskId))}`, pill: { tone: "running", text: "Running" } };
+    case "task_deleted":
+      return {
+        ...base,
+        kind: "task",
+        mode: look.mode(e.taskId),
+        text: `Deleted ${quoted(look.title(e.taskId))}`,
+        ...(e.wasRunning ? { sub: "Its time since it was started left your time log" } : {}),
+      };
     case "task_completed": {
       const task = look.task(e.taskId);
       const parts = [
@@ -504,6 +488,8 @@ export const progressNumbers = (input: {
   events: readonly MiosEvent[];
   finished: readonly Task[];
   modeOf: (id: string) => TaskModeId | undefined;
+  /** Whether a task is Running now, for the running-time log. */
+  isRunning?: (taskId: string) => boolean;
   streakDays: number;
   body: BodyWeek;
 }): ProgressNumbers => {
@@ -521,7 +507,7 @@ export const progressNumbers = (input: {
       closeGuessPct: pct(s.closeGuesses, s.guesses),
     };
   });
-  const time = timeOnTasks("week", today, input.events, input.modeOf, input.now);
+  const time = timeOnTasks("week", today, input.events, input.modeOf, input.now, input.isRunning);
   const { from } = activityWindow("week", addLocalDays(today, -21));
   const modes = TASK_MODES.map((m) => ({
     mode: m.id,

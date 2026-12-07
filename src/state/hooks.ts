@@ -20,6 +20,7 @@ import {
   levelsAt,
   PRESETS_BY_ID,
   runningIntervals,
+  runningNow,
   startOfDay,
   evaluateGate,
   findDeadlocks,
@@ -121,13 +122,14 @@ export const useResources = (now: string, day?: number) => {
   const entries = useMios((s) => s.resourceEntries);
   const tolerances = useMios((s) => s.tolerances);
   const events = useMios((s) => s.events);
+  const tasks = useMios((s) => s.tasks);
   const resets = useMios((s) => s.settings.drainResets);
   const dailyNicotine = useMios((s) => !!s.settings.dailyNicotine);
   return useMemo(() => {
     const drainResets = resetTimes(resets);
     // A reset just made counts as now, like a fresh log (the clock refreshes once a minute).
     const t = Math.max(chartTime(Date.parse(now), entries, events), ...drainResets);
-    const input = { entries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, t), drainResets, dailyNicotine };
+    const input = { entries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, t, runningNow(tasks)), drainResets, dailyNicotine };
     const dayStart = day ?? startOfDay(t);
     return {
       /** The time the charts are drawn at: the clock, or the latest log if newer. */
@@ -139,7 +141,7 @@ export const useResources = (now: string, day?: number) => {
       drain: drainAt(input, t),
       dayStart,
     };
-  }, [entries, tolerances, events, resets, dailyNicotine, now, day]);
+  }, [entries, tolerances, events, tasks, resets, dailyNicotine, now, day]);
 };
 
 /** D5: the current streak, derived from the event log. */
@@ -157,14 +159,14 @@ export const useDueRewards = (now: string) => {
 
 /** Build the cards for a reward from current data (D1, D3, D4). */
 export const makeWrap = (reward: Pick<DueReward, "key" | "kind" | "headline" | "from" | "to" | "milestone">): Wrap => {
-  const { events, resourceEntries, tolerances, settings } = useMios.getState();
+  const { events, tasks, resourceEntries, tolerances, settings } = useMios.getState();
   const now = Date.now();
   const span = reward.to - reward.from;
   const input = {
     entries: resourceEntries,
     items: PRESETS_BY_ID,
     tolerances,
-    intervals: runningIntervals(events, now),
+    intervals: runningIntervals(events, now, runningNow(tasks)),
     drainResets: resetTimes(settings.drainResets),
     dailyNicotine: !!settings.dailyNicotine,
   };

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ALL_MODES,
+  deleteTaskQuestion,
   PRESETS_BY_ID,
   RESOURCE_PRESETS,
   splitByDeadline,
@@ -352,7 +353,7 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
         type="button"
         className={s.deleteRow}
         onClick={() => {
-          if (!confirm(`Delete "${task.title}"?`)) return;
+          if (!confirm(deleteTaskQuestion(task, Date.now()))) return;
           close();
           deleteTask(id);
         }}

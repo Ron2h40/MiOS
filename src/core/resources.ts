@@ -1,4 +1,5 @@
 import type { MiosEvent } from "./events";
+import { runningSpans } from "./runningTime";
 import type { ISODateTime } from "./types";
 
 /**
@@ -151,31 +152,9 @@ export const chartTime = (clock: number, entries: readonly ResourceEntry[], even
   return t;
 };
 
-/** When tasks were Running, rebuilt from the event log. Open intervals end at `now`. */
-export const runningIntervals = (events: readonly MiosEvent[], now: number): Interval[] => {
-  const open = new Map<string, number>();
-  const out: Interval[] = [];
-  for (const e of events) {
-    const t = Date.parse(e.at);
-    if (e.type === "task_resumed") {
-      open.set(e.taskId, t);
-      continue;
-    }
-    if (e.type === "task_paused") {
-      if (open.has(e.taskId)) out.push({ start: open.get(e.taskId)!, end: t });
-      open.delete(e.taskId);
-      continue;
-    }
-    if (e.type !== "task_state_changed") continue;
-    if (e.to === "running") open.set(e.taskId, t);
-    else if (e.from === "running" && open.has(e.taskId)) {
-      out.push({ start: open.get(e.taskId)!, end: t });
-      open.delete(e.taskId);
-    }
-  }
-  for (const start of open.values()) out.push({ start, end: now });
-  return out;
-};
+/** When tasks were Running, from the shared running-time log. Open intervals end at `now`. */
+export const runningIntervals = (events: readonly MiosEvent[], now: number, isRunning?: (taskId: string) => boolean): Interval[] =>
+  runningSpans(events, now, isRunning).map(({ start, end }) => ({ start, end }));
 
 /** Hours of running-task time between `from` and `to`. Parallel tasks each count. */
 const runningHours = (intervals: readonly Interval[], from: number, to: number): number =>

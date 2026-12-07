@@ -15,6 +15,8 @@ export type MiosEvent =
   /** A Running task was paused (timer off, still Running) or resumed. */
   | { type: "task_paused"; at: ISODateTime; stage: Stage; taskId: string }
   | { type: "task_resumed"; at: ISODateTime; stage: Stage; taskId: string }
+  /** A task was deleted. A Running one loses its current run from the time log. */
+  | { type: "task_deleted"; at: ISODateTime; stage: Stage; taskId: string; wasRunning: boolean }
   | {
       type: "task_completed";
       at: ISODateTime;

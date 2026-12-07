@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { getMode, isBigTask, keepReason, seriesKeyOf, stepsProgress, type KeepReason, type Task } from "@/core";
+import { deleteTaskQuestion, getMode, isBigTask, keepReason, seriesKeyOf, stepsProgress, type KeepReason, type Task } from "@/core";
 import { wasWorkedOn } from "@/core";
 import { StepsList } from "@/features/assist/StepsList";
 import assist from "@/features/assist/assist.module.css";
@@ -206,7 +206,7 @@ export function TaskRow({
         <Button
           size="sm"
           variant="plain"
-          onClick={() => confirm(`Delete "${task.title}"?`) && deleteTask(task.id)}
+          onClick={() => confirm(deleteTaskQuestion(task, Date.now())) && deleteTask(task.id)}
           aria-label={`Delete ${task.title}`}
         >
           ✕

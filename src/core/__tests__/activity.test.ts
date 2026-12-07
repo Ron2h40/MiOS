@@ -185,6 +185,12 @@ describe("timeline", () => {
     expect(items.filter((i) => i.text.includes("Write report"))).toHaveLength(3);
   });
 
+  it("a task deleted while running gets a line saying its time left the log", () => {
+    const deleted = [ev("task_deleted", at(30, 11), { taskId: "report", wasRunning: true })];
+    const [line] = timeline({ events: deleted, entries: [], items: ITEMS, medLogs: [], meds: [], look: taskLookup([report], [], deleted) });
+    expect(line).toMatchObject({ text: "Deleted “Write report”", sub: "Its time since it was started left your time log", mode: "work" });
+  });
+
   it("filters by kind and searches the words", () => {
     expect(filterTimeline(items, "med", "").map((i) => i.text)).toEqual(["💊 Vitamin D"]);
     expect(filterTimeline(items, "all", "coffee").map((i) => i.text)).toEqual(["☕ Coffee logged"]);

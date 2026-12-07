@@ -5,6 +5,8 @@ import {
   filterHistory,
   historyItems,
   pruneArchive,
+  runningNow,
+  runningSpans,
   type CalendarEvent,
   type HistoryQuery,
 } from "@/core";
@@ -78,6 +80,16 @@ describe("delete, replace, restore", () => {
     // Restoring twice can't duplicate it.
     st().restoreTask(t.id);
     expect(st().tasks).toHaveLength(1);
+  });
+
+  it("deleting a Running task logs it, so its current run leaves the time log, even after a restore", () => {
+    const t = st().addTask({ title: "Report", mode: "work", priority: 3 });
+    st().setTaskState(t.id, "running");
+    clock(0, 10);
+    st().deleteTask(t.id);
+    expect(st().events.at(-1)).toMatchObject({ type: "task_deleted", taskId: t.id, wasRunning: true });
+    st().restoreTask(t.id);
+    expect(runningSpans(st().events, at(0, 12).getTime(), runningNow(st().tasks))).toEqual([]);
   });
 
   it("a deleted finished task comes back finished, with its stats intact", () => {
