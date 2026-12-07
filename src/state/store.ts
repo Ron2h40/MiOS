@@ -616,8 +616,8 @@ export const useMios = create<MiosStore>()(
         deleteTask(id) {
           const at = now();
           const gone = get().tasks.find((t) => t.id === id);
-          // A Running task's current run leaves the time log (see core/runningTime).
-          if (gone) pushEvents({ type: "task_deleted", taskId: id, wasRunning: gone.state === "running" && !gone.pausedAt });
+          // A Running task's current run (a paused one's last run) leaves the time log (see core/runningTime).
+          if (gone) pushEvents({ type: "task_deleted", taskId: id, wasRunning: gone.state === "running" });
           set((s) => ({
             archive: gone ? [...s.archive, { task: gone, reason: "deleted" as const, at }] : s.archive,
             tasks: wakeUnblocked(

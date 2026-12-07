@@ -353,7 +353,7 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
         type="button"
         className={s.deleteRow}
         onClick={() => {
-          if (!confirm(deleteTaskQuestion(task, Date.now()))) return;
+          if (!confirm(deleteTaskQuestion(task, Date.now(), useMios.getState().events))) return;
           close();
           deleteTask(id);
         }}

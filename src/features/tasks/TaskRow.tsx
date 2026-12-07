@@ -206,7 +206,7 @@ export function TaskRow({
         <Button
           size="sm"
           variant="plain"
-          onClick={() => confirm(deleteTaskQuestion(task, Date.now())) && deleteTask(task.id)}
+          onClick={() => confirm(deleteTaskQuestion(task, Date.now(), useMios.getState().events)) && deleteTask(task.id)}
           aria-label={`Delete ${task.title}`}
         >
           ✕

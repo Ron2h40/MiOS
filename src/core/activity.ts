@@ -349,7 +349,7 @@ const eventItem = (e: MiosEvent, i: number, look: TaskLookup): TimelineItem | nu
         kind: "task",
         mode: look.mode(e.taskId),
         text: `Deleted ${quoted(look.title(e.taskId))}`,
-        ...(e.wasRunning ? { sub: "Its time since it was started left your time log" } : {}),
+        ...(e.wasRunning ? { sub: "Its last run left your time log" } : {}),
       };
     case "task_completed": {
       const task = look.task(e.taskId);
