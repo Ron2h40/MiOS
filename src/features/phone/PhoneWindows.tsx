@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ALL_MODES,
+  PRESETS_BY_ID,
   RESOURCE_PRESETS,
   splitByDeadline,
   tasksInMode,
@@ -16,6 +17,7 @@ import {
 import { wasWorkedOn } from "@/core";
 import { OrderAnswer, ScheduleAnswer, useQueueAi, type QueueAiFeature } from "@/features/ai/QueueAssist";
 import { RESOURCE_LABEL } from "@/features/resources/DayChart";
+import { logPreset } from "@/features/resources/logPreset";
 import { DeadlockPanel, StarvationPanel } from "@/features/tasks/Panels";
 import { TaskComposer } from "@/features/tasks/TaskComposer";
 import { BlockerDialog, EditDialog, StartDialog } from "@/features/tasks/TaskDialogs";
@@ -137,15 +139,17 @@ const EARLIER = [
 const minutesAgo = (minutes: number): string | undefined =>
   minutes ? new Date(Date.now() - minutes * 60_000).toISOString() : undefined;
 
-/** Drinks and food; from a ring, only what feeds that resource. */
-const itemsFor = (resource?: ResourceKey) =>
-  RESOURCE_PRESETS.filter((p) => (p.kind === "drink" || p.kind === "food") && (!resource || (p.effects[resource] ?? 0) > 0));
+/** Drinks, food and the person's nicotine shortcuts; from a ring, only what feeds that resource. */
+const itemsFor = (resource: ResourceKey | undefined, shortcuts: readonly string[]) =>
+  [
+    ...RESOURCE_PRESETS.filter((p) => p.kind === "drink" || p.kind === "food"),
+    ...shortcuts.flatMap((id) => PRESETS_BY_ID.get(id) ?? []),
+  ].filter((p) => !resource || (p.effects[resource] ?? 0) > 0);
 
 /** A ring's items, or (from the 💊 button) today's medicines plus every drink and food. */
 function LogSheet({ resource }: { resource?: ResourceKey }) {
   const now = useNow(30_000);
   const [when, setWhen] = useState(0);
-  const logResource = useMios((st) => st.logResource);
   const removeResource = useMios((st) => st.removeResource);
   const takeDose = useMios((st) => st.takeDose);
   const undoMedLog = useMios((st) => st.undoMedLog);
@@ -153,6 +157,7 @@ function LogSheet({ resource }: { resource?: ResourceKey }) {
   const logs = useMios((st) => st.medLogs);
   const entries = useMios((st) => st.resourceEntries);
   const startHour = useMios((st) => st.settings.medDayStartHour ?? 0);
+  const shortcuts = useMios((st) => st.settings.nicotineShortcuts);
   const close = usePhoneUi((st) => st.close);
   const toast = useToast((t) => t.show);
   const at = () => minutesAgo(EARLIER[when].minutes);
@@ -196,14 +201,14 @@ function LogSheet({ resource }: { resource?: ResourceKey }) {
       )}
 
       <div className={s.logGrid}>
-        {itemsFor(resource).map((item) => (
+        {itemsFor(resource, shortcuts ?? []).map((item) => (
           <button
             key={item.id}
             type="button"
             className={s.logItem}
             onClick={() => {
-              const entry = logResource(item.id, { at: at() });
-              toast(`${item.name} logged${when ? ` at ${formatTime(entry.at)}` : ""}.`, "info", { label: "Undo", onClick: () => removeResource(entry.id) });
+              const { entry, text } = logPreset(item, at());
+              toast(text, "info", { label: "Undo", onClick: () => removeResource(entry.id) });
               close();
             }}
           >

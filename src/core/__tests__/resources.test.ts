@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MiosEvent } from "../events";
-import { PRESETS_BY_ID, RESOURCE_PRESETS } from "../resourcePresets";
+import { NICOTINE_PRESETS, PRESETS_BY_ID, RESOURCE_PRESETS } from "../resourcePresets";
 import {
   activeEffects,
   chartTime,
@@ -8,7 +8,10 @@ import {
   daySeries,
   drainAt,
   levelsAt,
+  nearBedtime,
   runningIntervals,
+  smokerCaffeineFactor,
+  usualBedtime,
   type ResourceEntry,
   type ResourceInputs,
 } from "../resources";
@@ -154,5 +157,83 @@ describe("chartTime", () => {
 
   it("moves to a task started after the clock last ticked", () => {
     expect(chartTime(clock, [], [started(25)])).toBe(clock + 25_000);
+  });
+});
+
+describe("nicotine", () => {
+  const rested = (at: number, over: Partial<ResourceInputs> = {}, extra: ResourceEntry[] = []) =>
+    levelsAt(input([entry("sleep", T0 - 1 * H, 8), ...extra], over), at).focus;
+
+  it("every preset's curve starts and ends at zero and runs forward; dips only go down", () => {
+    for (const p of NICOTINE_PRESETS) {
+      for (const shape of [p.shape, ...(p.tail ? [p.tail] : [])]) {
+        expect(shape[0]).toEqual([0, 0]);
+        expect(shape.at(-1)![1]).toBe(0);
+        for (let i = 1; i < shape.length; i++) expect(shape[i][0]).toBeGreaterThan(shape[i - 1][0]);
+      }
+      for (const [, f] of p.tail ?? []) expect(f).toBeLessThanOrEqual(0);
+      expect(p.effects.hydration ?? 0).toBe(0);
+      if (p.nicotine?.form === "patch") expect(p.tail).toBeUndefined();
+    }
+  });
+
+  it("a cigarette peaks within minutes at half a coffee's Focus", () => {
+    expect(levelsAt(input([entry("cigarette", T0)]), T0 + 0.12 * H).focus).toBe(10);
+    expect(levelsAt(input([entry("cigarette", T0)]), T0 + 4 * H).focus).toBe(0);
+  });
+
+  it("used most days: the dip below normal after a dose, until the next one", () => {
+    const smoke = [entry("cigarette", T0)];
+    const base = rested(T0 + 2 * H);
+    expect(rested(T0 + 2 * H, {}, smoke)).toBeGreaterThan(base);
+    expect(rested(T0 + 3 * H, { dailyNicotine: true }, smoke)).toBeLessThan(rested(T0 + 3 * H));
+    // The next cigarette (3.5 h later, so it counts in full) ends the first one's dip.
+    const next = entry("cigarette", T0 + 3.5 * H);
+    const at = T0 + 3.6 * H;
+    expect(rested(at, { dailyNicotine: true }, [...smoke, next])).toBeGreaterThanOrEqual(rested(at, { dailyNicotine: true }, [next]));
+  });
+
+  it("used most days: doses close together count for less", () => {
+    const two = [entry("cigarette", T0), entry("cigarette", T0 + 1 * H)];
+    const at = T0 + 1 * H + 0.12 * H;
+    const plain = levelsAt(input(two), at).focus;
+    const daily = levelsAt(input(two, { dailyNicotine: true }), at).focus;
+    expect(plain).toBeGreaterThan(daily);
+    // The second one alone counts at 1 / (1 + 0.5) = two thirds.
+    expect(levelsAt(input([entry("cigarette", T0 - 5 * H), entry("cigarette", T0)], { dailyNicotine: true }), T0 + 0.12 * H).focus).toBe(10);
+  });
+
+  it("a vape session scales with its puffs", () => {
+    const at = T0 + 0.12 * H;
+    const puffs = (count: number) => levelsAt(input([{ ...entry("vape-session", T0), count }]), at).focus;
+    expect(puffs(10)).toBe(6);
+    expect(puffs(20)).toBe(12);
+    expect(puffs(5)).toBe(3);
+  });
+
+  it("caffeine wears off faster after smoking, easing back over a week", () => {
+    const coffee = entry("coffee", T0);
+    const items = { entries: [coffee], items: PRESETS_BY_ID, tolerances: {}, intervals: [] };
+    expect(smokerCaffeineFactor(items, T0)).toBe(1);
+    const smoked = (daysBefore: number) => ({ ...items, entries: [entry("cigarette", T0 - daysBefore * 24 * H), coffee] });
+    expect(smokerCaffeineFactor(smoked(0.5), T0)).toBe(0.65);
+    expect(smokerCaffeineFactor(smoked(4.5), T0)).toBeCloseTo(0.825, 3);
+    expect(smokerCaffeineFactor(smoked(9), T0)).toBe(1);
+    // Patches and pouches don't count: smoke does it, not nicotine.
+    expect(smokerCaffeineFactor({ ...items, entries: [entry("patch-24h", T0 - H), entry("pouch-6mg", T0 - H), coffee] }, T0)).toBe(1);
+    // Nine hours after the coffee: less left for a smoker.
+    expect(levelsAt(input(smoked(0.5).entries), T0 + 9 * H).focus).toBeLessThan(levelsAt(input([coffee]), T0 + 9 * H).focus);
+  });
+
+  it("the usual bedtime comes from sleep logs, and nicotine in the 4 hours before it is flagged", () => {
+    const wake = (day: number, h: number, hours: number) => entry("sleep", new Date(2026, 10, day, h, 0).getTime(), hours);
+    // Woke at 7:00 after 8 h (bed 23:00), at 8:00 after 7.5 h (0:30), at 7:00 after 7 h (0:00).
+    const bed = usualBedtime([wake(5, 7, 8), wake(6, 8, 7.5), wake(7, 7, 7)], PRESETS_BY_ID);
+    expect(bed).toBe(24 * 60);
+    expect(nearBedtime(new Date(2026, 10, 7, 21, 0).getTime(), bed)).toBe(true);
+    expect(nearBedtime(new Date(2026, 10, 7, 19, 30).getTime(), bed)).toBe(false);
+    expect(nearBedtime(new Date(2026, 10, 8, 0, 45).getTime(), bed)).toBe(true);
+    expect(nearBedtime(new Date(2026, 10, 7, 10, 0).getTime(), bed)).toBe(false);
+    expect(nearBedtime(Date.now(), usualBedtime([], PRESETS_BY_ID))).toBe(false);
   });
 });

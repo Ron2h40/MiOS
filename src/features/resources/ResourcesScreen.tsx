@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   DEFAULT_TOLERANCE,
   MEDICINE_DISCLAIMER,
+  NICOTINE_PRESETS,
   PRESETS_BY_ID,
   RESOURCE_PRESETS,
   TOLERANCE_RANGE,
@@ -19,6 +20,8 @@ import { Button, Card, Empty } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { MedsCard } from "@/features/meds/MedsCard";
 import { ChartLegend, ChartTable, DayChart } from "./DayChart";
+import { logPreset } from "./logPreset";
+import { NicotineLog } from "./NicotineLog";
 import { DrainReset } from "./DrainReset";
 import { ResourceStrip } from "./ResourceStrip";
 import s from "./resources.module.css";
@@ -28,7 +31,7 @@ const GROUPS: { kind: Exclude<ItemKind, "sleep">; title: string }[] = [
   { kind: "drink", title: "Drinks" },
   { kind: "food", title: "Food" },
 ];
-const BASIS_LABEL = { label: "FDA label", reference: "Drug reference", estimate: "MiOS estimate" } as const;
+const BASIS_LABEL = { label: "FDA label", reference: "Reference", estimate: "MiOS estimate" } as const;
 
 export function ResourcesScreen() {
   const now = useNow(60_000);
@@ -108,8 +111,8 @@ function LogCard() {
   const [sleep, setSleep] = useState("7.5");
 
   const log = (item: ResourceItem) => {
-    const entry = logResource(item.id, { at: fromLocalInput(at) });
-    toast(`${item.name} logged${at ? ` at ${formatTime(entry.at)}` : ""}.`, "info", { label: "Undo", onClick: () => removeResource(entry.id) });
+    const { entry, text } = logPreset(item, fromLocalInput(at));
+    toast(text, "info", { label: "Undo", onClick: () => removeResource(entry.id) });
     // An earlier time is for this one item; the next tap is "now" again.
     setAt("");
   };
@@ -178,6 +181,7 @@ function LogCard() {
           </div>
           <span className={s.presetSub}>Tracking only, not medical advice. Details and sources below the chart.</span>
         </div>
+        <NicotineLog onLog={log} />
       </div>
     </Card>
   );
@@ -244,6 +248,7 @@ function LoggedEntry({ entry: e, onRemove }: { entry: ResourceEntry; onRemove: (
       <span>
         {item?.icon} {item?.name ?? e.itemId}
         {e.hours !== undefined && ` · ${e.hours} h`}
+        {e.count !== undefined && item?.count && ` · ${e.count} ${item.count.unit}`}
       </span>
       <Button size="sm" variant="plain" onClick={onRemove} aria-label={`Remove ${item?.name}`}>
         Remove
@@ -254,9 +259,9 @@ function LoggedEntry({ entry: e, onRemove }: { entry: ResourceEntry; onRemove: (
 
 /** C3 medicine screen: disclaimer, and every number's source. */
 function MedicineCard() {
-  const meds = RESOURCE_PRESETS.filter((p) => p.kind === "medicine" || p.facts);
+  const meds = [...RESOURCE_PRESETS.filter((p) => p.kind === "medicine" || p.facts), ...NICOTINE_PRESETS];
   return (
-    <Card title="Medicine and caffeine details" hint="Where each curve comes from.">
+    <Card title="Medicine, caffeine and nicotine details" hint="Where each curve comes from.">
       <p className={s.disclaimer} role="note">
         {MEDICINE_DISCLAIMER}
       </p>
@@ -335,7 +340,7 @@ function ToleranceCard() {
         <label>
           Item
           <select value={itemId} onChange={(e) => setItemId(e.target.value)}>
-            {RESOURCE_PRESETS.map((p) => (
+            {[...RESOURCE_PRESETS, ...NICOTINE_PRESETS].map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
                 {tolerances[p.id] ? " (adjusted)" : ""}

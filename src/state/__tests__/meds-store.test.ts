@@ -3,6 +3,8 @@ import { dayMark, medDayOf, medicinePresetFor, todaysReminders } from "@/core";
 import { describeEvent, isB8Trigger } from "@/ai/backgroundLog";
 import { exportSnapshot, useMios } from "../store";
 import { MIOS_COLLECTIONS } from "../syncCollections";
+import { logPreset } from "@/features/resources/logPreset";
+import { PRESETS_BY_ID } from "@/core";
 
 const st = () => useMios.getState();
 const at = (h: number, m = 0) => new Date(2026, 10, 11, h, m);
@@ -210,5 +212,33 @@ describe("Reset the drain", () => {
     st().resetDrain();
     expect(st().settings.drainResets).toEqual([at(7).toISOString()]);
     expect(MIOS_COLLECTIONS.find((c) => c.name === "meta")!.read(st()).get("settings")).toContain("drainResets");
+  });
+});
+
+describe("logging nicotine", () => {
+  const item = (id: string) => PRESETS_BY_ID.get(id)!;
+
+  it("a vape session is logged with the puff count last used, and says so", () => {
+    st().updateSettings({ vapePuffs: 14 });
+    const { entry, text } = logPreset(item("vape-session"));
+    expect(entry.count).toBe(14);
+    expect(text).toBe("Vape session (14 puffs) logged.");
+    expect(logPreset(item("cigarette")).entry.count).toBeUndefined();
+  });
+
+  it("near the usual bedtime, it adds the sleep note (only for nicotine)", () => {
+    // Slept 23:00–7:00 the night before.
+    st().logResource("sleep", { at: at(7).toISOString(), hours: 8 });
+    vi.setSystemTime(at(21));
+    expect(logPreset(item("pouch-6mg")).text).toMatch(/4 hours before bed/);
+    expect(logPreset(item("coffee")).text).toBe("Coffee logged.");
+    vi.setSystemTime(at(15));
+    expect(logPreset(item("pouch-6mg")).text).toBe("Pouch, 6 mg logged.");
+  });
+
+  it("shortcuts, puff count and the most-days switch sync with the settings", () => {
+    st().updateSettings({ nicotineShortcuts: ["gum-4mg"], vapePuffs: 12, dailyNicotine: true });
+    const settings = JSON.parse(MIOS_COLLECTIONS.find((c) => c.name === "meta")!.read(st()).get("settings")!);
+    expect(settings).toMatchObject({ nicotineShortcuts: ["gum-4mg"], vapePuffs: 12, dailyNicotine: true });
   });
 });

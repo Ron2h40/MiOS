@@ -14,7 +14,7 @@ import type { ISODateTime } from "./types";
 export type ResourceKey = "focus" | "energy" | "hydration";
 export const RESOURCE_KEYS: readonly ResourceKey[] = ["focus", "energy", "hydration"];
 
-export type ItemKind = "drink" | "food" | "sleep" | "medicine";
+export type ItemKind = "drink" | "food" | "sleep" | "medicine" | "nicotine";
 
 /** Where a number came from, shown to the user next to it. */
 export interface SourceRef {
@@ -50,6 +50,18 @@ export interface ResourceItem {
   facts?: { peak?: CurveFact; duration?: CurveFact; halfLife?: CurveFact; onset?: CurveFact };
   /** Medicines: e.g. "Generic: methylphenidate HCl, immediate-release". */
   detail?: string;
+  /** Caffeine: wears off faster for someone who smokes (see smokerCaffeineFactor). */
+  caffeine?: boolean;
+  /** Nicotine: how it's taken. A patch is a steady infusion, not a dose. */
+  nicotine?: { form: "inhaled" | "oral" | "patch"; smoke?: boolean };
+  /**
+   * Nicotine, for people who use it most days: the dip below normal between
+   * doses (withdrawal), as [hours, fraction] with fractions at or below 0.
+   * Added to the shape until the next dose.
+   */
+  tail?: readonly (readonly [number, number])[];
+  /** Logged with a count (vape puffs): `perServing` of them is one serving. */
+  count?: { unit: string; perServing: number };
 }
 
 export interface ResourceEntry {
@@ -58,6 +70,8 @@ export interface ResourceEntry {
   at: ISODateTime;
   /** Sleep only: hours slept (the entry's time is when you woke up). */
   hours?: number;
+  /** Items logged with a count (vape puffs): how many. */
+  count?: number;
 }
 
 /** C4 personal tolerance: scale how strong and how long an item works for you. */
@@ -86,6 +100,7 @@ export const curveAt = (shape: ResourceItem["shape"], hoursSince: number, durati
 /** When an item's effect has fully worn off, in hours after intake. */
 export const effectHours = (item: ResourceItem, tol: Tolerance = DEFAULT_TOLERANCE): number =>
   (item.shape.at(-1)?.[0] ?? 0) * tol.duration;
+
 
 // ---------------------------------------------------------------------------
 // Sleep baseline
@@ -177,6 +192,8 @@ export interface ResourceInputs {
   intervals: readonly Interval[];
   /** "Reset the drain" times (ms): running-task drain before one stops counting for the rest of that day. */
   drainResets?: readonly number[];
+  /** "I use nicotine most days": the dip between doses, and repeat doses counting for less. */
+  dailyNicotine?: boolean;
 }
 
 /** Start of the local day containing `t`. */
@@ -184,6 +201,96 @@ export const startOfDay = (t: number): number => {
   const d = new Date(t);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
+};
+
+// ---------------------------------------------------------------------------
+// Nicotine (see the nicotine research, 2026-12-02)
+// ---------------------------------------------------------------------------
+
+/** A nicotine dose that counts as a dose (not a patch, which is a steady infusion). */
+const isNicotineDose = (item: ResourceItem | undefined): boolean => !!item?.nicotine && item.nicotine.form !== "patch";
+
+/** Items logged with a count: their share of one serving (12 puffs = 1.2). */
+const countScale = (item: ResourceItem, e: ResourceEntry): number =>
+  item.count && e.count !== undefined ? Math.max(0, e.count) / item.count.perServing : 1;
+
+/** Repeat doses count for less: 1 / (1 + 0.5 × nicotine doses in the 3 hours before). */
+export const REPEAT_DOSE = { drop: 0.5, windowHours: 3 } as const;
+
+const repeatDoseFactor = (input: ResourceInputs, e: ResourceEntry): number => {
+  if (!isNicotineDose(input.items.get(e.itemId))) return 1;
+  const at = Date.parse(e.at);
+  let n = 0;
+  for (const o of input.entries) {
+    if (o === e || !isNicotineDose(input.items.get(o.itemId))) continue;
+    const t = Date.parse(o.at);
+    if (t < at && at - t < REPEAT_DOSE.windowHours * HOUR_MS) n++;
+  }
+  return 1 / (1 + REPEAT_DOSE.drop * n);
+};
+
+/** When the next nicotine dose after this one was taken (its dip ends there). */
+const nextNicotineDose = (input: ResourceInputs, e: ResourceEntry): number => {
+  const at = Date.parse(e.at);
+  let next = Infinity;
+  for (const o of input.entries) {
+    if (o === e || !isNicotineDose(input.items.get(o.itemId))) continue;
+    const t = Date.parse(o.at);
+    if (t > at && t < next) next = t;
+  }
+  return next;
+};
+
+/**
+ * Smoking speeds up caffeine's clearance (CYP1A2), so for someone who smoked
+ * cigarettes within the last day caffeine's curve runs at 0.65x its length,
+ * easing back to normal over the next 7 days. Smoke does this, not nicotine,
+ * so only cigarettes count.
+ */
+export const SMOKER_CAFFEINE = { factor: 0.65, fullForDays: 1, recoverDays: 7 } as const;
+
+export const smokerCaffeineFactor = (input: ResourceInputs, at: number): number => {
+  let last = -Infinity;
+  for (const o of input.entries) {
+    const t = Date.parse(o.at);
+    if (t <= at && t > last && input.items.get(o.itemId)?.nicotine?.smoke) last = t;
+  }
+  const days = (at - last) / (24 * HOUR_MS);
+  const { factor, fullForDays, recoverDays } = SMOKER_CAFFEINE;
+  if (days <= fullForDays) return factor;
+  if (days >= fullForDays + recoverDays) return 1;
+  return factor + ((1 - factor) * (days - fullForDays)) / recoverDays;
+};
+
+/**
+ * The person's usual bedtime, as minutes after midnight (can pass 24 h, e.g.
+ * 1:30 = 25.5 h), from their recent sleep logs (woke at − hours slept).
+ * Undefined without any.
+ */
+export const usualBedtime = (entries: readonly ResourceEntry[], items: ReadonlyMap<string, ResourceItem>): number | undefined => {
+  const beds = entries
+    .filter((e) => items.get(e.itemId)?.kind === "sleep" && e.hours)
+    .slice(-7)
+    .map((e) => {
+      const bed = new Date(Date.parse(e.at) - e.hours! * HOUR_MS);
+      const minutes = bed.getHours() * 60 + bed.getMinutes();
+      // Count early-morning bedtimes as late night (1:30 → 25:30), so they sort after 23:00.
+      return minutes < 12 * 60 ? minutes + 24 * 60 : minutes;
+    })
+    .sort((a, b) => a - b);
+  return beds.length ? beds[Math.floor(beds.length / 2)] : undefined;
+};
+
+/** Nicotine within this many hours before bed is linked to more time awake at night. */
+export const LATE_NICOTINE_HOURS = 4;
+
+/** Whether `at` falls in the hours before (or soon after) the usual bedtime. */
+export const nearBedtime = (at: number, bedtime: number | undefined): boolean => {
+  if (bedtime === undefined) return false;
+  const d = new Date(at);
+  let minutes = d.getHours() * 60 + d.getMinutes();
+  if (minutes < 12 * 60) minutes += 24 * 60;
+  return minutes >= bedtime - LATE_NICOTINE_HOURS * 60 && minutes <= bedtime + 120;
 };
 
 /** When running-task drain starts counting for the day of `t`: its start, or the latest reset that day before `t`. */
@@ -215,9 +322,13 @@ export const levelsAt = (input: ResourceInputs, t: number): Record<ResourceKey, 
       if (!sleep || e.at > sleep.at) sleep = e;
       continue;
     }
-    const f = curveAt(item.shape, (t - Date.parse(e.at)) / HOUR_MS, tol.duration);
+    const hours = (t - Date.parse(e.at)) / HOUR_MS;
+    const duration = tol.duration * (item.caffeine ? smokerCaffeineFactor(input, Date.parse(e.at)) : 1);
+    let f = curveAt(item.shape, hours, duration);
+    if (item.tail && input.dailyNicotine && t < nextNicotineDose(input, e)) f += curveAt(item.tail, hours, duration);
     if (!f) continue;
-    for (const k of RESOURCE_KEYS) sum[k] += (item.effects[k] ?? 0) * f * tol.strength;
+    const scale = tol.strength * countScale(item, e) * (input.dailyNicotine ? repeatDoseFactor(input, e) : 1);
+    for (const k of RESOURCE_KEYS) sum[k] += (item.effects[k] ?? 0) * f * scale;
   }
   if (sleep) {
     const base = sleepBaseline(sleep, t, input.tolerances[sleep.itemId] ?? DEFAULT_TOLERANCE);

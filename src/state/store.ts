@@ -287,7 +287,7 @@ interface Actions {
   loadSample(tasks: Task[]): void;
 
   /** C2: log an item now or at another time. Sleep takes hours slept. */
-  logResource(itemId: string, opts?: { at?: ISODateTime; hours?: number }): ResourceEntry;
+  logResource(itemId: string, opts?: { at?: ISODateTime; hours?: number; count?: number }): ResourceEntry;
   /** Daily medicines. */
   addMed(input: Omit<DailyMed, "id" | "createdAt">): DailyMed;
   updateMed(id: string, patch: Partial<Omit<DailyMed, "id" | "createdAt">>): void;
@@ -430,8 +430,14 @@ export const useMios = create<MiosStore>()(
         }));
 
       /** Add a resource entry, and nothing else (logResource also answers a medicine's dose). */
-      const addEntry = (itemId: string, opts: { at?: ISODateTime; hours?: number } = {}): ResourceEntry => {
-        const entry: ResourceEntry = { id: uid(), itemId, at: notLater(opts.at), ...(opts.hours !== undefined ? { hours: opts.hours } : {}) };
+      const addEntry = (itemId: string, opts: { at?: ISODateTime; hours?: number; count?: number } = {}): ResourceEntry => {
+        const entry: ResourceEntry = {
+          id: uid(),
+          itemId,
+          at: notLater(opts.at),
+          ...(opts.hours !== undefined ? { hours: opts.hours } : {}),
+          ...(opts.count !== undefined ? { count: opts.count } : {}),
+        };
         set((s) => ({
           resourceEntries: pruneEntries([...s.resourceEntries, entry], Date.now()).sort((a, b) => a.at.localeCompare(b.at)),
         }));

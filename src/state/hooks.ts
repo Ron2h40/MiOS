@@ -122,11 +122,12 @@ export const useResources = (now: string, day?: number) => {
   const tolerances = useMios((s) => s.tolerances);
   const events = useMios((s) => s.events);
   const resets = useMios((s) => s.settings.drainResets);
+  const dailyNicotine = useMios((s) => !!s.settings.dailyNicotine);
   return useMemo(() => {
     const drainResets = resetTimes(resets);
     // A reset just made counts as now, like a fresh log (the clock refreshes once a minute).
     const t = Math.max(chartTime(Date.parse(now), entries, events), ...drainResets);
-    const input = { entries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, t), drainResets };
+    const input = { entries, items: PRESETS_BY_ID, tolerances, intervals: runningIntervals(events, t), drainResets, dailyNicotine };
     const dayStart = day ?? startOfDay(t);
     return {
       /** The time the charts are drawn at: the clock, or the latest log if newer. */
@@ -138,7 +139,7 @@ export const useResources = (now: string, day?: number) => {
       drain: drainAt(input, t),
       dayStart,
     };
-  }, [entries, tolerances, events, resets, now, day]);
+  }, [entries, tolerances, events, resets, dailyNicotine, now, day]);
 };
 
 /** D5: the current streak, derived from the event log. */
@@ -165,6 +166,7 @@ export const makeWrap = (reward: Pick<DueReward, "key" | "kind" | "headline" | "
     tolerances,
     intervals: runningIntervals(events, now),
     drainResets: resetTimes(settings.drainResets),
+    dailyNicotine: !!settings.dailyNicotine,
   };
   const charts = averageLevels(input, reward.from, reward.to);
   return buildWrap({

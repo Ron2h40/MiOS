@@ -112,6 +112,7 @@ export const RESOURCE_PRESETS: readonly ResourceItem[] = [
     icon: "☕",
     kind: "drink",
     serving: "1 cup (about 95 mg caffeine)",
+    caffeine: true,
     effects: { focus: 20, energy: 12, hydration: 5 },
     // Peak about 1 h, then halves roughly every 4 h (3–5 h half-life).
     shape: [[0, 0], [0.25, 0.4], [1, 1], [5, 0.5], [9, 0.25], [13, 0]],
@@ -126,6 +127,7 @@ export const RESOURCE_PRESETS: readonly ResourceItem[] = [
     icon: "🍵",
     kind: "drink",
     serving: "1 cup (about 45 mg caffeine)",
+    caffeine: true,
     effects: { focus: 10, energy: 6, hydration: 12 },
     shape: [[0, 0], [0.25, 0.4], [1, 1], [5, 0.5], [9, 0.25], [13, 0]],
   },
@@ -241,7 +243,122 @@ export const RESOURCE_PRESETS: readonly ResourceItem[] = [
   },
 ];
 
-export const PRESETS_BY_ID: ReadonlyMap<string, ResourceItem> = new Map(RESOURCE_PRESETS.map((p) => [p.id, p]));
+// ---------------------------------------------------------------------------
+// Nicotine (research of 2026-12-02)
+//
+// Three ways in: fast inhaled, slower oral, and the patch (a steady infusion).
+// Nicotine clears at about the same rate whatever the form (half-life about
+// 2 h), so forms differ in how fast and how much gets in. Sizes are relative
+// to coffee (Focus +20, Energy +12): one cigarette for a regular user is about
+// 0.5x for Focus and 0.3x for Energy. Every size and curve point is a MiOS
+// estimate; onset, peak and half-life come from published studies where one
+// exists. No hydration effect.
+// ---------------------------------------------------------------------------
+
+/** A: fast inhaled (cigarette, vape session, heated tobacco). */
+const INHALED = [[0, 0], [0.05, 0.8], [0.12, 1], [0.5, 0.6], [1, 0.35], [2, 0.15], [3, 0.05], [4, 0]] as const;
+/** B: oral (gum, lozenge, pouch). */
+const ORAL = [[0, 0], [0.25, 0.45], [0.5, 0.8], [0.75, 1], [1.5, 0.75], [3, 0.4], [5, 0.12], [7, 0]] as const;
+/** C1: a patch worn 24 h. */
+const PATCH_24 = [[0, 0], [1, 0.05], [2, 0.4], [4, 0.85], [6, 1], [24, 0.9], [27, 0.45], [30, 0.2], [33, 0.08], [36, 0]] as const;
+/** C2: a patch taken off at bedtime (16 h). */
+const PATCH_16 = [[0, 0], [1, 0.05], [3, 0.5], [6, 0.85], [9, 1], [16, 0.9], [19, 0.45], [22, 0.22], [25, 0.1], [28, 0]] as const;
+/** Dips below normal between doses, for people who use nicotine most days (withdrawal starts within 30 min). */
+const INHALED_DIP = [[0, 0], [0.75, 0], [1.25, -0.1], [2, -0.2], [4, -0.15], [6, 0]] as const;
+const ORAL_DIP = [[0, 0], [2.5, 0], [4, -0.1], [6, -0.05], [8, 0]] as const;
+
+const est = (value: string, note?: string) => ({ value, basis: "estimate" as const, ...(note ? { note } : {}) });
+const ref = (value: string, note: string) => ({ value, basis: "reference" as const, note });
+
+const HALF_LIFE = ref("about 2 hours", "Benowitz, Hukkanen and Jacob 2009, Handb Exp Pharmacol.");
+const FELT_INHALED = est("strongest for 10–20 minutes, mostly gone in 1–2 hours", "No study measures how long it's felt.");
+const FELT_ORAL = est("builds over 30–60 minutes, fades over 3–5 hours", "No study measures how long it's felt.");
+
+const inhaled = (id: string, name: string, icon: string, serving: string, focus: number, energy: number, peak: ReturnType<typeof ref>, extra: Partial<ResourceItem> = {}): ResourceItem => ({
+  id,
+  name,
+  icon,
+  kind: "nicotine",
+  serving,
+  nicotine: { form: "inhaled" },
+  effects: { focus, energy },
+  shape: INHALED,
+  tail: INHALED_DIP,
+  facts: { onset: est("seconds"), peak, halfLife: HALF_LIFE, duration: FELT_INHALED },
+  ...extra,
+});
+
+const oral = (id: string, name: string, icon: string, serving: string, focus: number, energy: number, peak: ReturnType<typeof ref>, onset: string, halfLife = HALF_LIFE): ResourceItem => ({
+  id,
+  name,
+  icon,
+  kind: "nicotine",
+  serving,
+  nicotine: { form: "oral" },
+  effects: { focus, energy },
+  shape: ORAL,
+  tail: ORAL_DIP,
+  facts: { onset: est(onset), peak, halfLife, duration: FELT_ORAL },
+});
+
+const POUCH_PEAK = ref("20–65 minutes (studies disagree)", "Front Pharmacol 2024; Azzopardi et al. 2022.");
+const POUCH_HALF = ref("2.2–2.4 hours", "Front Pharmacol 2024; Azzopardi et al. 2022.");
+
+export const NICOTINE_PRESETS: readonly ResourceItem[] = [
+  inhaled("cigarette", "Cigarette", "🚬", "1 cigarette (about 1–1.5 mg absorbed)", 10, 4, ref("4–7 minutes", "Hajek et al. 2017; Azzopardi et al. 2022."), {
+    nicotine: { form: "inhaled", smoke: true },
+    facts: {
+      onset: ref("10–20 seconds to the brain", "Benowitz, Hukkanen and Jacob 2009."),
+      peak: ref("4–7 minutes", "Hajek et al. 2017; Azzopardi et al. 2022."),
+      halfLife: HALF_LIFE,
+      duration: FELT_INHALED,
+    },
+  }),
+  inhaled("vape-session", "Vape session", "💨", "10 puffs (about 0.5–1 mg absorbed)", 6, 2, ref("4–6 minutes", "Hajek et al. 2017."), {
+    count: { unit: "puffs", perServing: 10 },
+  }),
+  inhaled("heated-tobacco", "Heated tobacco", "🔥", "1 stick (about 0.5–1 mg absorbed)", 6, 2, ref("a few minutes", "Phillips-Waller et al. 2021.")),
+  oral("pouch-6mg", "Pouch, 6 mg", "🟤", "1 pouch, kept in 30–60 min", 8, 3, POUCH_PEAK, "5–10 minutes", POUCH_HALF),
+  oral("pouch-3mg", "Pouch, 3 mg", "🟤", "1 pouch", 5, 2, POUCH_PEAK, "5–10 minutes", POUCH_HALF),
+  oral("gum-4mg", "Gum, 4 mg", "🍬", "1 piece, chewed about 30 min", 8, 3, ref("about 30 minutes", "Benowitz, Hukkanen and Jacob 2009, Table 1."), "5–10 minutes"),
+  oral("gum-2mg", "Gum, 2 mg", "🍬", "1 piece, chewed about 30 min", 5, 2, ref("about 30 minutes", "Benowitz, Hukkanen and Jacob 2009, Table 1."), "5–10 minutes"),
+  oral("lozenge-4mg", "Lozenge, 4 mg", "🔹", "1 lozenge, dissolves in 20–30 min", 8, 3, ref("about 66 minutes", "Benowitz, Hukkanen and Jacob 2009, Table 1."), "10–15 minutes"),
+  oral("lozenge-2mg", "Lozenge, 2 mg", "🔹", "1 lozenge, dissolves in 20–30 min", 4, 1, ref("about 60 minutes", "Benowitz, Hukkanen and Jacob 2009, Table 1."), "10–15 minutes"),
+  {
+    id: "patch-24h",
+    name: "Patch, 24 h",
+    icon: "🩹",
+    kind: "nicotine",
+    serving: "1 patch (21 mg), worn 24 hours",
+    nicotine: { form: "patch" },
+    effects: { focus: 3, energy: 1 },
+    shape: PATCH_24,
+    facts: {
+      onset: ref("about 1 hour", "Benowitz, Hukkanen and Jacob 2009."),
+      peak: ref("levels off after 2–4 hours", "WHO PQT 2023; Benowitz 2009 gives 3–7 hours."),
+      halfLife: ref("about 2.8 hours after taking it off", "Skin keeps releasing nicotine. Transdermal vs IV nicotine study, Br J Clin Pharmacol."),
+      duration: est("steady while worn, then about 6 hours", "Almost no felt hit: mainly fewer cravings."),
+    },
+  },
+  {
+    id: "patch-16h",
+    name: "Patch, 16 h",
+    icon: "🩹",
+    kind: "nicotine",
+    serving: "1 patch, taken off at bedtime",
+    nicotine: { form: "patch" },
+    effects: { focus: 3, energy: 1 },
+    shape: PATCH_16,
+    facts: {
+      onset: ref("about 1 hour", "Benowitz, Hukkanen and Jacob 2009."),
+      peak: ref("about 9 hours", "WHO PQT 2023."),
+      halfLife: ref("about 3 hours after taking it off", "WHO PQT 2023."),
+      duration: est("steady while worn, then about 6 hours", "Almost no felt hit: mainly fewer cravings."),
+    },
+  },
+];
+
+export const PRESETS_BY_ID: ReadonlyMap<string, ResourceItem> = new Map([...RESOURCE_PRESETS, ...NICOTINE_PRESETS].map((p) => [p.id, p]));
 
 export const MEDICINE_DISCLAIMER =
   "For personal tracking only. Not medical advice. Curves are rough shapes based on published prescribing information and averages from studies; your body may differ. Never change how you take a medicine because of this app. Talk to your prescriber.";

@@ -5,9 +5,10 @@ import { useState } from "react";
 import { curveAt, PRESETS_BY_ID, RESOURCE_KEYS, startOfDay, type ResourceKey } from "@/core";
 import { useNow, useResources } from "@/state/hooks";
 import { useMios } from "@/state/store";
-import { formatMinutes, formatTime, fromLocalInput, toLocalInput } from "@/ui/format";
+import { formatMinutes, fromLocalInput, toLocalInput } from "@/ui/format";
 import { useToast } from "@/ui/toast";
 import { RESOURCE_LABEL } from "./DayChart";
+import { logPreset } from "./logPreset";
 import s from "./resources.module.css";
 
 const QUICK: Record<ResourceKey, string[]> = {
@@ -43,13 +44,15 @@ export function ResourceStrip() {
     }
     return best ?? (starting ? { name: starting, starting: true as const } : null);
   };
-  const logResource = useMios((st) => st.logResource);
   const removeResource = useMios((st) => st.removeResource);
   const toast = useToast((st) => st.show);
   // "Earlier…": the next chip tapped is logged at this time, then it's back to now.
   const [earlier, setEarlier] = useState<string | null>(null);
   const today = startOfDay(Date.parse(now));
   const countToday = (id: string) => entries.filter((e) => e.itemId === id && Date.parse(e.at) >= today).length;
+  // The nicotine presets the person chose to keep here (Resources → Log → Nicotine).
+  const shortcuts = useMios((st) => st.settings.nicotineShortcuts);
+  const quick = (k: ResourceKey) => (k === "focus" ? [...QUICK.focus, ...(shortcuts ?? []).filter((id) => PRESETS_BY_ID.has(id))] : QUICK[k]);
 
   return (
     <section className={s.strip} aria-label="Resources">
@@ -75,7 +78,7 @@ export function ResourceStrip() {
                   : `Mostly ${top.name} · ${formatMinutes(top.hoursLeft * 60)} left`}
             </div>
             <div className={s.chips}>
-              {QUICK[k].map((id) => {
+              {quick(k).map((id) => {
                 const item = PRESETS_BY_ID.get(id)!;
                 const n = countToday(id);
                 return (
@@ -84,8 +87,8 @@ export function ResourceStrip() {
                     type="button"
                     className={s.chip}
                     onClick={() => {
-                      const entry = logResource(id, { at: earlier ? fromLocalInput(earlier) : undefined });
-                      toast(`${item.name} logged${earlier ? ` at ${formatTime(entry.at)}` : ""}.`, "info", {
+                      const { entry, text } = logPreset(item, earlier ? fromLocalInput(earlier) : undefined);
+                      toast(text, "info", {
                         label: "Undo",
                         onClick: () => removeResource(entry.id),
                       });

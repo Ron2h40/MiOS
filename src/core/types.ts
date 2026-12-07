@@ -145,4 +145,10 @@ export interface Settings {
   medDayStartHour?: number;
   /** "Reset the drain" (Resources): running-task drain before each of these times that day stops counting. Last 30 days. */
   drainResets?: ISODateTime[];
+  /** "I use nicotine most days": the dip between doses, and repeat doses counting for less. */
+  dailyNicotine?: boolean;
+  /** Nicotine presets the person put on the Focus card and the phone's log sheet. */
+  nicotineShortcuts?: string[];
+  /** The puff count last used for a vape session. */
+  vapePuffs?: number;
 }
