@@ -9,9 +9,9 @@ import {
   RESOURCE_PRESETS,
   TOLERANCE_RANGE,
   type CurveFact,
-  type ItemKind,
   type ResourceEntry,
   type ResourceItem,
+  type ResourceKey,
 } from "@/core";
 import { useNow, useResources } from "@/state/hooks";
 import { useMios } from "@/state/store";
@@ -19,7 +19,7 @@ import { formatTime, fromLocalInput, toLocalInput } from "@/ui/format";
 import { Button, Card, Empty } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import { MedsCard } from "@/features/meds/MedsCard";
-import { ChartLegend, ChartTable, DayChart } from "./DayChart";
+import { ChartLegend, ChartTable, DayChart, RESOURCE_LABEL } from "./DayChart";
 import { logPreset } from "./logPreset";
 import { NicotineLog } from "./NicotineLog";
 import { DrainReset } from "./DrainReset";
@@ -27,10 +27,6 @@ import { ResourceStrip } from "./ResourceStrip";
 import s from "./resources.module.css";
 
 const DAY_MS = 24 * 3_600_000;
-const GROUPS: { kind: Exclude<ItemKind, "sleep">; title: string }[] = [
-  { kind: "drink", title: "Drinks" },
-  { kind: "food", title: "Food" },
-];
 const BASIS_LABEL = { label: "FDA label", reference: "Reference", estimate: "MiOS estimate" } as const;
 
 export function ResourcesScreen() {
@@ -102,6 +98,12 @@ export function ResourcesScreen() {
   );
 }
 
+/** Logs, grouped by the resource each one mostly moves. */
+const FOCUS_DRINKS = RESOURCE_PRESETS.filter((p) => p.kind === "drink" && p.effects.focus);
+const MEDICINES = RESOURCE_PRESETS.filter((p) => p.kind === "medicine");
+const FOODS = RESOURCE_PRESETS.filter((p) => p.kind === "food");
+const OTHER_DRINKS = RESOURCE_PRESETS.filter((p) => p.kind === "drink" && !p.effects.focus);
+
 /** C2 + C3: one-tap presets, sleep, and logging at another time. */
 function LogCard() {
   const logResource = useMios((st) => st.logResource);
@@ -116,6 +118,19 @@ function LogCard() {
     // An earlier time is for this one item; the next tap is "now" again.
     setAt("");
   };
+
+  const grid = (items: readonly ResourceItem[], sub: (p: ResourceItem) => string | undefined) => (
+    <div className={s.presetGrid}>
+      {items.map((p) => (
+        <button key={p.id} type="button" className={s.preset} onClick={() => log(p)}>
+          <span className={s.presetName}>
+            {p.icon} {p.name}
+          </span>
+          <span className={s.presetSub}>{sub(p)}</span>
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <Card title="Log" hint="One tap logs it now, or pick a time first.">
@@ -132,23 +147,22 @@ function LogCard() {
             </button>
           </span>
         )}
-        {GROUPS.map((g) => (
-          <div key={g.kind} className={s.group}>
-            <span className={s.groupTitle}>{g.title}</span>
-            <div className={s.presetGrid}>
-              {RESOURCE_PRESETS.filter((p) => p.kind === g.kind).map((p) => (
-                <button key={p.id} type="button" className={s.preset} onClick={() => log(p)}>
-                  <span className={s.presetName}>
-                    {p.icon} {p.name}
-                  </span>
-                  <span className={s.presetSub}>{p.serving}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-        <div className={s.group}>
-          <span className={s.groupTitle}>Sleep</span>
+
+        <LogPart resource="focus">
+          <LogDrop icon="☕" title="Drinks" items={FOCUS_DRINKS}>
+            {grid(FOCUS_DRINKS, (p) => p.serving)}
+          </LogDrop>
+          <LogDrop icon="💊" title="Medicine" items={MEDICINES}>
+            {grid(MEDICINES, (p) => p.detail)}
+            <span className={s.presetSub}>Tracking only, not medical advice. Details and sources below the chart.</span>
+          </LogDrop>
+          <LogDrop icon="🚬" title="Nicotine" items={NICOTINE_PRESETS}>
+            <NicotineLog onLog={log} />
+          </LogDrop>
+        </LogPart>
+
+        <LogPart resource="energy">
+          {grid(FOODS, (p) => p.serving)}
           <div className={s.row}>
             <label>
               Hours slept
@@ -165,25 +179,40 @@ function LogCard() {
               😴 Log sleep
             </Button>
           </div>
-          <span className={s.presetSub}>Log it when you wake up. It sets the day&apos;s starting Energy and Focus.</span>
-        </div>
-        <div className={s.group}>
-          <span className={s.groupTitle}>Medicine</span>
-          <div className={s.presetGrid}>
-            {RESOURCE_PRESETS.filter((p) => p.kind === "medicine").map((p) => (
-              <button key={p.id} type="button" className={s.preset} onClick={() => log(p)}>
-                <span className={s.presetName}>
-                  {p.icon} {p.name}
-                </span>
-                <span className={s.presetSub}>{p.detail}</span>
-              </button>
-            ))}
-          </div>
-          <span className={s.presetSub}>Tracking only, not medical advice. Details and sources below the chart.</span>
-        </div>
-        <NicotineLog onLog={log} />
+          <span className={s.presetSub}>Log sleep when you wake up. It sets the day&apos;s starting Energy and Focus.</span>
+        </LogPart>
+
+        <LogPart resource="hydration">{grid(OTHER_DRINKS, (p) => p.serving)}</LogPart>
       </div>
     </Card>
+  );
+}
+
+/** One resource's part of the Log card, in that resource's color. */
+function LogPart({ resource, children }: { resource: ResourceKey; children: React.ReactNode }) {
+  return (
+    <section className={`${s.logPart} ${s[resource]}`} aria-label={`Log for ${RESOURCE_LABEL[resource]}`}>
+      <span className={s.logPartTitle}>
+        <span className={s.swatch} aria-hidden />
+        {RESOURCE_LABEL[resource]}
+      </span>
+      {children}
+    </section>
+  );
+}
+
+/** A collapsed group of presets; its summary names what's inside, once per form ("Gum", not each strength). */
+function LogDrop({ icon, title, items, children }: { icon: string; title: string; items: readonly ResourceItem[]; children: React.ReactNode }) {
+  return (
+    <details className={s.drop}>
+      <summary>
+        <span className={s.dropTitle}>
+          <span aria-hidden>{icon}</span> {title}
+        </span>
+        <span className={s.dropNames}>{[...new Set(items.map((p) => p.name.split(",")[0]))].join(", ")}</span>
+      </summary>
+      <div className={s.dropBody}>{children}</div>
+    </details>
   );
 }
 

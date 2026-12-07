@@ -7,7 +7,7 @@ import s from "./resources.module.css";
 const MAX_PUFFS = 200;
 
 /**
- * Resources → Log: the nicotine presets, the vape session's puff count, which
+ * Resources → Log → Focus → Nicotine: the presets, the vape session's puff count, which
  * presets sit on the Focus card, and the "most days" switch. Neutral wording
  * throughout: a log, never a boost.
  */
@@ -21,8 +21,7 @@ export function NicotineLog({ onLog }: { onLog: (item: ResourceItem) => void }) 
     updateSettings({ nicotineShortcuts: shortcuts.includes(id) ? shortcuts.filter((x) => x !== id) : [...shortcuts, id] });
 
   return (
-    <div className={s.group}>
-      <span className={s.groupTitle}>Nicotine</span>
+    <>
       <div className={s.presetGrid}>
         {NICOTINE_PRESETS.map((p) => (
           <button key={p.id} type="button" className={s.preset} onClick={() => onLog(p)}>
@@ -69,6 +68,6 @@ export function NicotineLog({ onLog }: { onLog: (item: ResourceItem) => void }) 
         </span>
       </label>
       <span className={s.presetSub}>Tracking only, not medical advice. Every curve is an estimate; details and sources below the chart.</span>
-    </div>
+    </>
   );
 }
