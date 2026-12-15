@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { deleteTaskQuestion, getMode, isBigTask, keepReason, seriesKeyOf, stepsProgress, type KeepReason, type Task } from "@/core";
-import { wasWorkedOn } from "@/core";
+import { blockerCleared, blockerTaskTitle, wasWorkedOn } from "@/core";
 import { StepsList } from "@/features/assist/StepsList";
 import assist from "@/features/assist/assist.module.css";
 import { useMios } from "@/state/store";
@@ -60,7 +60,8 @@ export function TaskRow({
   };
 
   const overdue = task.deadline && task.state !== "done" && task.deadline < now;
-  const titleOf = (id: string) => tasks.find((t) => t.id === id)?.title ?? "Deleted task";
+  const findTask = (id: string) => tasks.find((t) => t.id === id);
+  const titleOf = (id: string) => blockerTaskTitle(id, findTask);
 
   return (
     <li className={s.row}>
@@ -117,7 +118,7 @@ export function TaskRow({
         {task.blockedBy.length > 0 && task.state !== "done" && (
           <ul className={s.blockers}>
             {task.blockedBy.map((b) => {
-              const resolved = b.kind === "task" ? tasks.find((t) => t.id === b.taskId)?.state === "done" : b.resolved;
+              const resolved = blockerCleared(b, findTask);
               return (
                 <li key={b.id} className={s.blocker}>
                   <span className={s.blockerKind}>{b.kind}</span>

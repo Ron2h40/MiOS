@@ -15,7 +15,7 @@ import {
   type Priority,
   type ResourceKey,
 } from "@/core";
-import { wasWorkedOn } from "@/core";
+import { blockerCleared, blockerTaskTitle, wasWorkedOn } from "@/core";
 import { OrderAnswer, ScheduleAnswer, useQueueAi, type QueueAiFeature } from "@/features/ai/QueueAssist";
 import { RESOURCE_LABEL } from "@/features/resources/DayChart";
 import { logPreset } from "@/features/resources/logPreset";
@@ -284,8 +284,9 @@ function TaskSheet({ id, mode }: { id: string; mode: ModeId }) {
   const { timed, untimed } = splitByDeadline(ready);
   const section = timed.some((t) => t.id === id) ? timed : untimed;
   const pos = section.findIndex((t) => t.id === id);
-  const titleOf = (taskId: string) => tasks.find((t) => t.id === taskId)?.title ?? "Deleted task";
-  const active = task.blockedBy.filter((b) => (b.kind === "task" ? tasks.find((t) => t.id === b.taskId)?.state !== "done" : !b.resolved));
+  const findTask = (taskId: string) => tasks.find((t) => t.id === taskId);
+  const titleOf = (taskId: string) => blockerTaskTitle(taskId, findTask);
+  const active = task.blockedBy.filter((b) => !blockerCleared(b, findTask));
 
   return (
     <BottomSheet title={task.title}>

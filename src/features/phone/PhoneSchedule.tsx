@@ -1,6 +1,6 @@
 "use client";
 
-import { getMode, splitByDeadline, type ModeId, type Task } from "@/core";
+import { blockerCleared, blockerTaskTitle, getMode, splitByDeadline, type ModeId, type Task } from "@/core";
 import { AiHelpButton } from "@/features/ai/AiHelp";
 import { useModeTasks, useNow, useStage, useStarved } from "@/state/hooks";
 import { useMios } from "@/state/store";
@@ -119,12 +119,13 @@ function TaskGroup({ title, tasks, empty, ...rows }: { title: string; tasks: Tas
 function TaskList({ tasks, numbered, now, showMode, waiting }: { tasks: Task[]; numbered?: boolean } & RowProps) {
   const all = useMios((st) => st.tasks);
   const open = usePhoneUi((st) => st.open);
-  const titleOf = (id: string) => all.find((t) => t.id === id)?.title ?? "a deleted task";
+  const findTask = (id: string) => all.find((t) => t.id === id);
+  const titleOf = (id: string) => blockerTaskTitle(id, findTask);
   return (
     <ul className={s.taskList}>
       {tasks.map((t, k) => {
         const overdue = t.deadline && t.deadline < now;
-        const blockers = t.blockedBy.filter((b) => (b.kind === "task" ? all.find((x) => x.id === b.taskId)?.state !== "done" : !b.resolved));
+        const blockers = t.blockedBy.filter((b) => !blockerCleared(b, findTask));
         const days = waiting.get(t.id);
         return (
           <li key={t.id}>

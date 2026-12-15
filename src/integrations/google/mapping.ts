@@ -215,7 +215,12 @@ export interface PushPlan {
   forget: string[];
 }
 
-export const planPush = (desired: readonly DesiredEvent[], links: GoogleLinks, tasks: readonly Task[]): PushPlan => {
+/**
+ * `deleted`: ids of tasks the user deleted or that were replaced (History's
+ * archive). A task that's neither listed nor deleted was finished long ago and
+ * filed away into history: its events stay in Google, like any finished task's.
+ */
+export const planPush = (desired: readonly DesiredEvent[], links: GoogleLinks, tasks: readonly Task[], deleted: ReadonlySet<string> = new Set()): PushPlan => {
   const want = new Map(desired.map((d) => [d.id, d]));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const plan: PushPlan = { upserts: [], deletes: [], forget: [] };
@@ -226,7 +231,8 @@ export const planPush = (desired: readonly DesiredEvent[], links: GoogleLinks, t
   for (const [id, link] of Object.entries(links)) {
     if (want.has(id)) continue;
     const task = byId.get(link.taskId);
-    if (task?.state === "done" || link.deletedInGoogle) plan.forget.push(id);
+    const gone = !task && !deleted.has(link.taskId);
+    if (task?.state === "done" || gone || link.deletedInGoogle) plan.forget.push(id);
     else plan.deletes.push(id);
   }
   return plan;

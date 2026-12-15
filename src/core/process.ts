@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "./result";
 import { minutesBetween } from "./time";
-import type { ISODateTime, ProcessState, Settings, Task } from "./types";
+import type { Blocker, ISODateTime, ProcessState, Settings, Task } from "./types";
 
 /**
  * A1: process states and the moves allowed between them.
@@ -20,6 +20,21 @@ export const canTransition = (from: ProcessState, to: ProcessState): boolean =>
   ALLOWED[from].includes(to);
 
 /** True when any blocker is still active. A task blocker clears once that task is Done. */
+/**
+ * A blocker that no longer holds: a resolved person or event, or a task that's
+ * finished, including one no longer in the list (finished long ago and filed
+ * away into history; deleting a task removes it from others' blockers).
+ */
+export const blockerCleared = (b: Blocker, findTask: (id: string) => Task | undefined): boolean => {
+  if (b.kind !== "task") return b.resolved;
+  const other = findTask(b.taskId);
+  return !other || other.state === "done";
+};
+
+/** What a blocking task is called: its title, or a plain word when it's been filed away into history. */
+export const blockerTaskTitle = (taskId: string, findTask: (id: string) => Task | undefined): string =>
+  findTask(taskId)?.title ?? "A finished task";
+
 export const hasActiveBlockers = (task: Task, tasksById: ReadonlyMap<string, Task>): boolean =>
   task.blockedBy.some((b) => {
     if (b.kind === "task") {

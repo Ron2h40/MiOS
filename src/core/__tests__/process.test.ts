@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canTransition, finishedOnTime, startTask, transition } from "../process";
+import { blockerCleared, blockerTaskTitle, canTransition, finishedOnTime, hasActiveBlockers, startTask, transition } from "../process";
 import { makeTask, NOW, taskBlocker } from "./fixtures";
 
 describe("process states (A1)", () => {
@@ -48,5 +48,21 @@ describe("finishedOnTime", () => {
     expect(finishedOnTime(makeTask({ completedAt: NOW }))).toBeNull();
     expect(finishedOnTime(makeTask({ completedAt: NOW, deadline: "2026-11-06T00:00:00.000Z" }))).toBe(true);
     expect(finishedOnTime(makeTask({ completedAt: NOW, deadline: "2026-11-05T00:00:00.000Z" }))).toBe(false);
+  });
+});
+
+describe("blockers on a task filed away into history", () => {
+  it("a blocking task that's finished, or no longer listed (sealed), no longer blocks", () => {
+    const open = makeTask({ id: "open" });
+    const done = makeTask({ id: "done", state: "done" });
+    const tasks = new Map([open, done].map((t) => [t.id, t]));
+    const find = (id: string) => tasks.get(id);
+    expect(blockerCleared(taskBlocker("open"), find)).toBe(false);
+    expect(blockerCleared(taskBlocker("done"), find)).toBe(true);
+    expect(blockerCleared(taskBlocker("sealed"), find)).toBe(true);
+    expect(blockerCleared({ id: "p", kind: "person", label: "Sam", resolved: false }, find)).toBe(false);
+    expect(blockerTaskTitle("sealed", find)).toBe("A finished task");
+    expect(blockerTaskTitle("open", find)).toBe(open.title);
+    expect(hasActiveBlockers(makeTask({ state: "blocked", blockedBy: [taskBlocker("sealed")] }), tasks)).toBe(false);
   });
 });

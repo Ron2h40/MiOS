@@ -115,9 +115,11 @@ describe("what MiOS writes", () => {
   it("removes events for deleted tasks and cleared plans, but keeps finished tasks' history", () => {
     const d = desiredEvents([planned], settings);
     const links: Record<string, GoogleLink> = Object.fromEntries(d.map((x) => [x.id, { taskId: x.taskId, kind: x.kind, hash: x.hash }]));
-    expect(planPush([], links, []).deletes).toHaveLength(2);
+    expect(planPush([], links, [], new Set([planned.id])).deletes).toHaveLength(2);
     const finished = { ...planned, state: "done" as const };
     expect(planPush(desiredEvents([finished], settings), links, [finished]).forget).toHaveLength(2);
+    // Finished long ago and filed away into history (not in the list, not deleted): its events stay in Google.
+    expect(planPush([], links, [])).toEqual({ upserts: [], deletes: [], forget: d.map((x) => x.id) });
   });
 
   it("a Due marker the user deleted in Google stays deleted until the deadline changes", () => {

@@ -258,8 +258,8 @@ const syncMiosCalendar = async (api: GoogleApi, listed?: readonly GCalendar[]): 
   const mios = await readChanges(api, calendarId, store().google.syncTokens[GOOGLE_SOURCE.mios] || undefined);
   moved += applyMiosChanges(mios);
 
-  const { tasks, settings } = store();
-  const push = planPush(desiredEvents(tasks, settings), store().google.links, tasks);
+  const { tasks, settings, archive } = store();
+  const push = planPush(desiredEvents(tasks, settings), store().google.links, tasks, new Set(archive.map((a) => a.task.id)));
   const links: Record<string, GoogleLink> = { ...store().google.links };
   for (const d of push.upserts) {
     const body = { ...d.body };
