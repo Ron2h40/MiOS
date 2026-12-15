@@ -27,3 +27,4 @@ export * from "./meds";
 export * from "./activity";
 export * from "./runningTime";
 export * from "./summary";
+export * from "./sealed";

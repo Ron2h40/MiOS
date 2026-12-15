@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo } from "react";
-import { STAGE_POLICY, STAGES, type GateSignal } from "@/core";
+import { allTimeStats, STAGE_POLICY, STAGES, type GateSignal } from "@/core";
 import { PastWraps, StreakCard } from "@/features/rewards/Rewards";
-import { useGate, useGuessAccuracy, useNow, useStage } from "@/state/hooks";
+import { useGate, useGuessAccuracy, useNow, useSealed, useStage } from "@/state/hooks";
 import { useMios } from "@/state/store";
 import { formatMinutes, pct } from "@/ui/format";
 import { Card } from "@/ui/primitives";
@@ -13,23 +13,12 @@ export function ProgressScreen() {
   const now = useNow();
   const { stage, policy } = useStage();
   const setStage = useMios((st) => st.setStage);
-  const events = useMios((st) => st.events);
   const gate = useGate(now);
-  const guesses = useGuessAccuracy();
+  const guesses = useGuessAccuracy(now);
+  const { sealed, recent } = useSealed(now);
 
   // All-time stats are never reset, even when the user moves back a stage.
-  const allTime = useMemo(() => {
-    const decisions = events.filter((e) => e.type === "decision_made");
-    const completed = events.filter((e) => e.type === "task_completed");
-    return {
-      withDeadline: completed.filter((e) => e.onTime !== null).length,
-      onTime: completed.filter((e) => e.onTime === true).length,
-      noDeadline: completed.filter((e) => e.onTime === null).length,
-      noAi: decisions.filter((e) => !e.usedAi).length,
-      deadlocks: events.filter((e) => e.type === "deadlock_broken").length,
-      stageUps: events.filter((e) => e.type === "stage_changed" && e.reason === "auto").length,
-    };
-  }, [events]);
+  const allTime = useMemo(() => allTimeStats(recent, sealed), [recent, sealed]);
 
   return (
     <div className={s.screen}>
@@ -89,7 +78,7 @@ export function ProgressScreen() {
       <PastWraps />
 
       <Card title="Time-guess training" hint="How close your guesses land to the real time.">
-        {guesses.samples.length ? (
+        {guesses.count ? (
           <div className={s.grid}>
             <Tile value={`${Math.round(guesses.meanErrorPct!)}%`} label="Average miss, all time" />
             <Tile value={`${Math.round(guesses.recentErrorPct!)}%`} label="Average miss, last 5" />
@@ -97,7 +86,7 @@ export function ProgressScreen() {
               value={`${guesses.medianRatio!.toFixed(2)}×`}
               label={guesses.medianRatio! > 1 ? "Tasks run longer than you guess" : "Tasks run shorter than you guess"}
             />
-            <Tile value={String(guesses.samples.length)} label="Timed tasks" />
+            <Tile value={String(guesses.count)} label="Timed tasks" />
           </div>
         ) : (
           <p className={s.lead}>Guess a time before you start a task, then finish it. Results show up here.</p>

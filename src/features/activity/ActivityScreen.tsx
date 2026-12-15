@@ -6,14 +6,15 @@ import {
   addLocalDays,
   bodyDay,
   bodyWeek,
-  computeStreak,
   factsNote,
   filterTimeline,
   finishedTasks,
   progressNumbers,
+  recentEvents,
   runningNow,
   RESOURCE_PRESETS,
   startOfLocalDay,
+  streakWith,
   TASK_MODES,
   taskLookup,
   thinkingStats,
@@ -28,7 +29,7 @@ import {
 } from "@/core";
 import { AiCard, type AiStatus } from "@/features/ai/AiHelp";
 import { callAi } from "@/state/ai";
-import { useNow, useStage } from "@/state/hooks";
+import { sealedNow, useNow, useStage } from "@/state/hooks";
 import { useMios } from "@/state/store";
 import { Button, Card } from "@/ui/primitives";
 import s from "./activity.module.css";
@@ -375,7 +376,10 @@ function ProgressCard({
       finished,
       modeOf,
       isRunning,
-      streakDays: computeStreak(events, nowMs).current,
+      streakDays: (() => {
+        const sealed = sealedNow(nowMs);
+        return streakWith(recentEvents(events, sealed), nowMs, sealed).current;
+      })(),
       body: bodyWeek(startOfLocalDay(nowMs), bodyData),
     });
   const write = async () => {

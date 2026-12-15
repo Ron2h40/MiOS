@@ -1,5 +1,6 @@
 import type { MiosEvent } from "./events";
 import { levelsAt, RESOURCE_KEYS, type ResourceInputs, type ResourceKey } from "./resources";
+import type { SealedPart } from "./sealed";
 import type { Stage } from "./types";
 
 /**
@@ -12,6 +13,12 @@ import type { Stage } from "./types";
 export const dayKey = (ms: number): string => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/** Local midnight of a "YYYY-MM-DD" day. */
+const parseDay = (key: string): number => {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d).getTime();
 };
 
 const startOfLocalDay = (ms: number): number => {
@@ -149,6 +156,10 @@ export const computeStreak = (
   return { current: carry.current, longest: carry.longest, freezes: carry.freezes, runStart: carry.runStart, frozenDays, activeToday: state.activeToday };
 };
 
+/** The streak from recent events, carried on from sealed months when there are some. */
+export const streakWith = (events: readonly MiosEvent[], now: number, sealed?: SealedPart | null): StreakState =>
+  sealed ? computeStreak(events, now, STREAK_RULES, { carry: sealed.all.streak, through: addDays(sealed.through, -1) }) : computeStreak(events, now);
+
 // ---------------------------------------------------------------------------
 // Period stats (D4)
 // ---------------------------------------------------------------------------
@@ -166,7 +177,8 @@ export interface PeriodStats {
   activeDays: number;
 }
 
-export const periodStats = (events: readonly MiosEvent[], from: number, to: number): PeriodStats => {
+/** Numbers for a period, from events, plus whole days in sealed months (before `sealed.through`). */
+export const periodStats = (events: readonly MiosEvent[], from: number, to: number, sealed?: SealedPart | null): PeriodStats => {
   const s: PeriodStats = {
     from,
     to,
@@ -181,7 +193,7 @@ export const periodStats = (events: readonly MiosEvent[], from: number, to: numb
   const days = new Set<string>();
   for (const e of events) {
     const t = Date.parse(e.at);
-    if (t < from || t >= to) continue;
+    if (t < from || t >= to || (sealed && t < sealed.through)) continue;
     if (countsForStreak(e)) days.add(dayKey(t));
     if (e.type === "task_completed") {
       s.tasksDone++;
@@ -194,6 +206,21 @@ export const periodStats = (events: readonly MiosEvent[], from: number, to: numb
       s.decisions++;
       if (!e.usedAi) s.decisionsNoAi++;
     } else if (e.type === "deadlock_broken") s.deadlocksBroken++;
+  }
+  if (sealed && from < sealed.through) {
+    const first = dayKey(from);
+    const end = Math.min(to, sealed.through);
+    for (const [k, n] of Object.entries(sealed.all.days)) {
+      if (k < first || parseDay(k) >= end) continue;
+      if (n.tasksDone + n.decisions > 0) days.add(k);
+      s.tasksDone += n.tasksDone;
+      s.onTime.hits += n.onTime;
+      s.onTime.total += n.deadlineDone;
+      s.noDeadlineDone += n.tasksDone - n.deadlineDone;
+      s.decisions += n.decisions;
+      s.decisionsNoAi += n.ownDecisions;
+      s.deadlocksBroken += n.deadlocksBroken;
+    }
   }
   s.activeDays = days.size;
   return s;
@@ -246,8 +273,8 @@ export interface PersonalRecord {
 /** Records need a real history behind them, and a value worth celebrating. */
 export const RECORD_RULES = { minValue: 3, minPriorDays: 3 } as const;
 
-/** Records set on `day` that beat every earlier day. */
-export const recordsOn = (events: readonly MiosEvent[], day: string): PersonalRecord[] => {
+/** Records set on `day` that beat every earlier day (in `events`, and in sealed months). */
+export const recordsOn = (events: readonly MiosEvent[], day: string, sealed?: SealedPart | null): PersonalRecord[] => {
   const perDay = new Map<string, Record<RecordKind, number>>();
   for (const e of events) {
     const k = dayKey(Date.parse(e.at));
@@ -258,9 +285,14 @@ export const recordsOn = (events: readonly MiosEvent[], day: string): PersonalRe
   }
   const today = perDay.get(day);
   const prior = [...perDay.entries()].filter(([k]) => k < day);
-  if (!today || prior.length < RECORD_RULES.minPriorDays) return [];
+  const sealedDays = Object.entries(sealed?.all.days ?? {}).filter(([k, n]) => k < day && n.events > 0 && !perDay.has(k));
+  if (!today || prior.length + sealedDays.length < RECORD_RULES.minPriorDays) return [];
+  const sealedBest: Record<RecordKind, number> = {
+    tasksInDay: Math.max(0, ...sealedDays.map(([, n]) => n.tasksDone)),
+    noAiInDay: Math.max(0, ...sealedDays.map(([, n]) => n.ownDecisions)),
+  };
   return (["noAiInDay", "tasksInDay"] as const).flatMap((kind) => {
-    const previousBest = Math.max(0, ...prior.map(([, c]) => c[kind]));
+    const previousBest = Math.max(sealedBest[kind], ...prior.map(([, c]) => c[kind]));
     const value = today[kind];
     return value >= RECORD_RULES.minValue && value > previousBest ? [{ kind, day, value, previousBest }] : [];
   });
@@ -292,25 +324,28 @@ export const dueRewards = (
   events: readonly MiosEvent[],
   now: number,
   celebrated: Readonly<Record<string, unknown>>,
+  sealed?: SealedPart | null,
 ): DueReward[] => {
   const out: DueReward[] = [];
   const last7 = { from: addDays(startOfLocalDay(now), -6), to: now };
 
-  for (const e of events) {
-    if (e.type === "stage_changed" && e.reason === "auto") {
-      const key = `stage:${e.at}`;
-      if (!celebrated[key]) out.push({ key, kind: "milestone", headline: `You reached ${e.to} stage`, ...last7, milestone: { type: "stage", stage: e.to } });
-    }
+  const stageUps = [
+    ...(sealed?.all.moments ?? []).flatMap((m) => (m.kind === "stage" && m.auto ? [{ at: m.at, to: m.to }] : [])),
+    ...events.flatMap((e) => (e.type === "stage_changed" && e.reason === "auto" ? [{ at: e.at, to: e.to }] : [])),
+  ];
+  for (const e of stageUps) {
+    const key = `stage:${e.at}`;
+    if (!celebrated[key]) out.push({ key, kind: "milestone", headline: `You reached ${e.to} stage`, ...last7, milestone: { type: "stage", stage: e.to } });
   }
 
-  const streak = computeStreak(events, now);
+  const streak = streakWith(events, now, sealed);
   const mark = [...STREAK_MARKS].reverse().find((m) => streak.current >= m);
   if (mark && streak.runStart) {
     const key = `streak:${streak.runStart}:${mark}`;
     if (!celebrated[key]) out.push({ key, kind: "milestone", headline: `${mark} days in a row`, ...last7, milestone: { type: "streak", days: mark } });
   }
 
-  for (const record of recordsOn(events, dayKey(now))) {
+  for (const record of recordsOn(events, dayKey(now), sealed)) {
     const key = `record:${record.kind}:${record.day}`;
     if (!celebrated[key]) {
       const headline =
@@ -324,7 +359,7 @@ export const dueRewards = (
   const thisWeek = weekStart(now);
   const lastWeek = addDays(thisWeek, -7);
   const weekKey = `week:${dayKey(lastWeek)}`;
-  if (!celebrated[weekKey] && periodStats(events, lastWeek, thisWeek).activeDays > 0) {
+  if (!celebrated[weekKey] && periodStats(events, lastWeek, thisWeek, sealed).activeDays > 0) {
     out.push({ key: weekKey, kind: "weekly", headline: "Your week", from: lastWeek, to: thisWeek });
   }
 
@@ -333,7 +368,7 @@ export const dueRewards = (
   lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
   const lastMonth = lastMonthDate.getTime();
   const monthKey = `month:${dayKey(lastMonth).slice(0, 7)}`;
-  if (!celebrated[monthKey] && periodStats(events, lastMonth, thisMonth).activeDays > 0) {
+  if (!celebrated[monthKey] && periodStats(events, lastMonth, thisMonth, sealed).activeDays > 0) {
     out.push({ key: monthKey, kind: "monthly", headline: "Your month", from: lastMonth, to: thisMonth });
   }
 

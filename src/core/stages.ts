@@ -1,4 +1,5 @@
 import type { MiosEvent } from "./events";
+import type { StageCount } from "./summary";
 import { daysBetween } from "./time";
 import type { ISODateTime, Stage } from "./types";
 
@@ -124,41 +125,45 @@ export const evaluateGate = (
   stage: Stage,
   enteredAt: ISODateTime,
   now: ISODateTime,
+  /** Counts at this stage from sealed months, when the stage was entered before them. */
+  carried?: StageCount | null,
 ): GateResult => {
   const to = nextStage(stage);
   if (stage === "adult" || !to) return { from: stage, to: null, signals: [], ready: false };
 
   const g = GATES[stage];
+  const c = carried ?? { tasksDone: 0, suggestions: 0, overridden: 0, decisions: 0, ownDecisions: 0, ownDeadline: 0, ownOnTime: 0 };
   const window = events.filter((e) => e.stage === stage && e.at >= enteredAt);
   const signals: GateSignal[] = [];
 
   const completed = window.filter((e) => e.type === "task_completed");
+  const tasksDone = c.tasksDone + completed.length;
   signals.push({
     id: "tasksDone",
     label: `Tasks done at ${STAGE_POLICY[stage].label.toLowerCase()} stage`,
     unit: "count",
-    current: completed.length,
+    current: tasksDone,
     target: g.tasksDone,
-    pass: completed.length >= g.tasksDone,
+    pass: tasksDone >= g.tasksDone,
   });
 
   if (g.minOverrideRate !== undefined) {
     const s = window.filter((e) => e.type === "ai_suggestion");
     const overridden = s.filter((e) => e.outcome === "overridden").length;
-    signals.push(rateSignal("overrideRate", "AI suggestions you overrode", overridden, s.length, g.minOverrideRate));
+    signals.push(rateSignal("overrideRate", "AI suggestions you overrode", c.overridden + overridden, c.suggestions + s.length, g.minOverrideRate));
   }
 
   if (g.minNoAiDecisionRate !== undefined) {
     const d = window.filter((e) => e.type === "decision_made");
     const own = d.filter((e) => !e.usedAi).length;
-    signals.push(rateSignal("noAiDecisions", "Decisions made without the AI button", own, d.length, g.minNoAiDecisionRate));
+    signals.push(rateSignal("noAiDecisions", "Decisions made without the AI button", c.ownDecisions + own, c.decisions + d.length, g.minNoAiDecisionRate));
   }
 
   // Tasks with no deadline are their own type: neither on time nor late, so
   // only deadline tasks feed this rate.
   const own = completed.filter((e) => e.ownChoice && e.onTime !== null);
   const onTime = own.filter((e) => e.onTime).length;
-  signals.push(rateSignal("onTime", "Your deadline tasks finished on time", onTime, own.length, g.minOnTimeRate));
+  signals.push(rateSignal("onTime", "Your deadline tasks finished on time", c.ownOnTime + onTime, c.ownDeadline + own.length, g.minOnTimeRate));
 
   const days = Math.max(0, daysBetween(enteredAt, now));
   signals.push({

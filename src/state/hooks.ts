@@ -8,8 +8,13 @@ import {
   pendingToday,
   averageLevels,
   buildWrap,
-  computeStreak,
   dueRewards,
+  gateWith,
+  recentEvents,
+  sealedFromData,
+  startOfLocalDay,
+  streakWith,
+  type SealedHistory,
   periodStats,
   type DueReward,
   type Wrap,
@@ -22,13 +27,11 @@ import {
   runningIntervals,
   runningNow,
   startOfDay,
-  evaluateGate,
   findDeadlocks,
   findStarved,
   guessAccuracy,
   modeLoad,
   readyQueue,
-  stageEnteredAt,
   STAGE_POLICY,
   tasksInMode,
   type CalendarSource,
@@ -100,19 +103,41 @@ export const useModeLoad = (now: string) => {
   return useMemo(() => modeLoad(tasks, now, est), [tasks, now, est]);
 };
 
-export const useGuessAccuracy = () => {
+/**
+ * History in chunks: months sealed into summaries, and the events after them.
+ * For now the summaries are built from the data still in place (and only
+ * rebuilt when old data changes); nothing has been moved out yet.
+ */
+export const sealedNow = (now = Date.now()): SealedHistory | null => {
+  const { events, tasks, archive, meds, startedAt } = useMios.getState();
+  return sealedFromData({ events, tasks, archive, meds, startedAt, now });
+};
+
+export const useSealed = (now: string) => {
+  const events = useMios((s) => s.events);
   const tasks = useMios((s) => s.tasks);
-  return useMemo(() => guessAccuracy(tasks), [tasks]);
+  const archive = useMios((s) => s.archive);
+  const meds = useMios((s) => s.meds);
+  const startedAt = useMios((s) => s.startedAt);
+  // The cutoff moves at most once a day.
+  const today = startOfLocalDay(Date.parse(now));
+  return useMemo(() => {
+    const sealed = sealedFromData({ events, tasks, archive, meds, startedAt, now: today });
+    return { sealed, recent: recentEvents(events, sealed) };
+  }, [events, tasks, archive, meds, startedAt, today]);
+};
+
+export const useGuessAccuracy = (now: string) => {
+  const tasks = useMios((s) => s.tasks);
+  const { sealed } = useSealed(now);
+  return useMemo(() => guessAccuracy(tasks, 5, sealed), [tasks, sealed]);
 };
 
 export const useGate = (now: string) => {
-  const events = useMios((s) => s.events);
+  const { sealed, recent } = useSealed(now);
   const stage = useMios((s) => s.settings.stage);
   const startedAt = useMios((s) => s.startedAt);
-  return useMemo(() => {
-    const entered = stageEnteredAt(events, stage, startedAt);
-    return { entered, ...evaluateGate(events, stage, entered, now) };
-  }, [events, stage, startedAt, now]);
+  return useMemo(() => gateWith(recent, stage, startedAt, now, sealed), [recent, sealed, stage, startedAt, now]);
 };
 
 const resetTimes = (resets: readonly string[] | undefined): number[] => (resets ?? []).map((r) => Date.parse(r));
@@ -146,15 +171,15 @@ export const useResources = (now: string, day?: number) => {
 
 /** D5: the current streak, derived from the event log. */
 export const useStreak = (now: string) => {
-  const events = useMios((s) => s.events);
-  return useMemo(() => computeStreak(events, Date.parse(now)), [events, now]);
+  const { sealed, recent } = useSealed(now);
+  return useMemo(() => streakWith(recent, Date.parse(now), sealed), [recent, sealed, now]);
 };
 
 /** D2: stats drops waiting to be opened (milestones first, then week and month). */
 export const useDueRewards = (now: string) => {
-  const events = useMios((s) => s.events);
+  const { sealed, recent } = useSealed(now);
   const celebrated = useMios((s) => s.celebrated);
-  return useMemo(() => dueRewards(events, Date.parse(now), celebrated), [events, celebrated, now]);
+  return useMemo(() => dueRewards(recent, Date.parse(now), celebrated, sealed), [recent, sealed, celebrated, now]);
 };
 
 /** Build the cards for a reward from current data (D1, D3, D4). */
@@ -171,11 +196,13 @@ export const makeWrap = (reward: Pick<DueReward, "key" | "kind" | "headline" | "
     dailyNicotine: !!settings.dailyNicotine,
   };
   const charts = averageLevels(input, reward.from, reward.to);
+  const sealed = sealedNow(now);
+  const recent = recentEvents(events, sealed);
   return buildWrap({
     reward,
-    stats: periodStats(events, reward.from, reward.to),
-    previous: periodStats(events, reward.from - span, reward.from),
-    streak: computeStreak(events, now),
+    stats: periodStats(recent, reward.from, reward.to, sealed),
+    previous: periodStats(recent, reward.from - span, reward.from, sealed),
+    streak: streakWith(recent, now, sealed),
     levels: charts?.levels ?? null,
     chartDays: charts?.days ?? 0,
     previousLevels: averageLevels(input, reward.from - span, reward.from)?.levels ?? null,

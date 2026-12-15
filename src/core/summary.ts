@@ -117,7 +117,7 @@ export type BestKind = "ownDecisionWeek" | "closeGuessWeek" | "streak" | "doseRu
 
 /** A moment worth looking back on: a date and a few numbers, never a name. */
 export type Moment =
-  | { kind: "stage"; day: string; from: Stage; to: Stage; auto: boolean }
+  | { kind: "stage"; day: string; at: string; from: Stage; to: Stage; auto: boolean }
   | { kind: "streakBroke"; day: string; length: number }
   | { kind: "week"; which: "best" | "worst"; week: string; tasksDone: number; ownDecisionPct: number | null }
   | { kind: "med"; day: string; change: "added" | "paused" | "stopped" }
@@ -173,6 +173,8 @@ export interface SummaryInput {
   entries?: readonly ResourceEntry[];
   items?: ReadonlyMap<string, ResourceItem>;
   meds?: readonly DailyMed[];
+  /** When MiOS was first used: the stage-up check doesn't count anything earlier (imported data can be). */
+  startedAt?: string;
   /** Earlier summaries, oldest first: the last carries the state on; their days give the weeks before. */
   before?: readonly PeriodSummary[];
 }
@@ -235,7 +237,9 @@ export const summarize = (input: SummaryInput): PeriodSummary => {
     if (!within(t, from, to)) continue;
     const n = day(t);
     n.events++;
-    const sc = stageOf(e.stage);
+    // Like the stage-up check: counts start when the stage was entered, or when MiOS was first used.
+    const st = stageOf(e.stage);
+    const sc = st.enteredAt === null && input.startedAt && e.at < input.startedAt ? emptyStage(null) : st;
     switch (e.type) {
       case "task_completed": {
         n.tasksDone++;
@@ -312,7 +316,7 @@ export const summarize = (input: SummaryInput): PeriodSummary => {
       case "stage_changed":
         // Progress at a stage starts fresh each time it's entered.
         stages[e.to] = emptyStage(e.at);
-        moments.push({ kind: "stage", day: dayKey(t), from: e.from, to: e.to, auto: e.reason === "auto" });
+        moments.push({ kind: "stage", day: dayKey(t), at: e.at, from: e.from, to: e.to, auto: e.reason === "auto" });
         break;
     }
   }

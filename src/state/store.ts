@@ -34,7 +34,7 @@ import {
   type CalendarSource,
   type MergeReport,
   err,
-  evaluateGate,
+  gateWith,
   finishedOnTime,
   hasActiveBlockers,
   moveInQueue,
@@ -42,7 +42,8 @@ import {
   ok,
   readyQueue,
   splitByDeadline,
-  stageEnteredAt,
+  recentEvents,
+  sealedFromData,
   pauseTask,
   resumeTask,
   startTask,
@@ -908,9 +909,9 @@ export const useMios = create<MiosStore>()(
         },
 
         checkStageUp() {
-          const { events, settings, startedAt } = get();
-          const entered = stageEnteredAt(events, settings.stage, startedAt);
-          const gate = evaluateGate(events, settings.stage, entered, now());
+          const { events, tasks, archive, meds, settings, startedAt } = get();
+          const sealed = sealedFromData({ events, tasks, archive, meds, startedAt, now: Date.now() });
+          const gate = gateWith(recentEvents(events, sealed), settings.stage, startedAt, now(), sealed);
           if (gate.ready && gate.to) {
             get().setStage(gate.to, "auto");
             return gate.to;
