@@ -12,8 +12,13 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Keyboard open (KeyboardInset): fit the screen above it, like an app, and put the tabs away. */
+/* Keyboard open (KeyboardInset): fit the screen above it, like an app, and put the tabs away.
+   Pinned to the visible area, so wherever the browser slides the page to show a field, the screen follows. */
 :global(html[data-keyboard]) .screen {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--vv-top, 0px);
   height: var(--vvh, 100dvh);
 }
 

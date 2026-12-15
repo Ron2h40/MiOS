@@ -11,6 +11,7 @@ import {
   decisionKey,
   dueOccurrences,
   calendarTaskId,
+  deletedCopies,
   duplicateOccurrences,
   makeSeries,
   occurrenceTaskId,
@@ -546,15 +547,19 @@ export const useMios = create<MiosStore>()(
        */
       const dropDuplicates = () => {
         const extra = duplicateOccurrences(get().tasks);
-        if (!extra.size) return;
+        // A day deleted on another device, made again here before that reached this device: it stays deleted.
+        const deleted = deletedCopies(get().tasks, get().archive.map((a) => a.task));
+        if (!extra.size && !deleted.size) return;
         const kept = (id: string) => extra.get(id) ?? id;
+        const gone = (id: string) => extra.has(id) || deleted.has(id);
         set((s) => ({
           tasks: s.tasks
-            .filter((t) => !extra.has(t.id))
+            .filter((t) => !gone(t.id))
             .map((t) => {
-              if (!t.blockedBy.some((b) => b.kind === "task" && extra.has(b.taskId))) return t;
+              if (!t.blockedBy.some((b) => b.kind === "task" && gone(b.taskId))) return t;
               const seen = new Set<string>();
               const blockedBy = t.blockedBy
+                .filter((b) => b.kind !== "task" || !deleted.has(b.taskId))
                 .map((b) => (b.kind === "task" ? { ...b, taskId: kept(b.taskId) } : b))
                 .filter((b) => b.kind !== "task" || (b.taskId !== t.id && !seen.has(b.taskId) && !!seen.add(b.taskId)));
               return { ...t, blockedBy };

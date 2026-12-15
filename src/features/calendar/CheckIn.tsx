@@ -12,6 +12,7 @@ import {
   type RepeatTiming,
   type TaskModeId,
 } from "@/core";
+import { heardFromAccount, useAccount } from "@/state/account";
 import { useCalendarLooks, useNow, usePendingToday } from "@/state/hooks";
 import { TaskFields, type TaskDraft } from "@/features/tasks/TaskFields";
 import tasks from "@/features/tasks/tasks.module.css";
@@ -283,25 +284,29 @@ function CheckInWindow({ onClose }: { onClose: () => void }) {
 
 /**
  * Once a day (and on first load): prune old calendar items and make today's
- * tasks for repeating items the user always adds. Whenever tasks change, drop
- * extra copies of one repeat day.
+ * tasks for repeating items the user always adds. Signed in, only once this
+ * browser has synced since it opened, so it knows what other devices did with
+ * today's days. Whenever tasks change, drop extra copies of one repeat day.
  */
 export function CalendarRuntime() {
   const now = useNow(60_000);
   const day = dayKey(Date.parse(now));
   const run = useMios((st) => st.runDaily);
   const tasks = useMios((st) => st.tasks);
+  const archive = useMios((st) => st.archive);
   const dropDuplicateDays = useMios((st) => st.dropDuplicateDays);
+  const heard = useAccount(heardFromAccount);
   const toast = useToast((t) => t.show);
   useEffect(() => {
+    if (!heard) return;
     const n = run();
     if (n) toast(`Added ${n} repeating ${n === 1 ? "task" : "tasks"} to today.`);
-  }, [day, run, toast]);
+  }, [day, heard, run, toast]);
   // Coming back to MiOS (a tab left open overnight, a phone app reopened): make today's tasks right away,
   // instead of waiting for the next minute tick.
   useEffect(() => {
     const back = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || !heardFromAccount(useAccount.getState())) return;
       const n = run();
       if (n) toast(`Added ${n} repeating ${n === 1 ? "task" : "tasks"} to today.`);
     };
@@ -312,7 +317,8 @@ export function CalendarRuntime() {
       window.removeEventListener("focus", back);
     };
   }, [run, toast]);
-  // A copy can also arrive later through sync, from a tab or device still on the old code.
-  useEffect(() => dropDuplicateDays(), [tasks, dropDuplicateDays]);
+  // A copy can also arrive later through sync, from a tab or device still on the old code,
+  // and a day deleted elsewhere can arrive after this device made it again.
+  useEffect(() => dropDuplicateDays(), [tasks, archive, dropDuplicateDays]);
   return null;
 }

@@ -55,6 +55,15 @@ interface AccountState {
 
 export const useAccount = create<AccountState>()(() => ({ status: "loading", account: null, phase: "off" }));
 
+/**
+ * Whether this browser has heard from the account since it opened: a guest,
+ * or signed in and past the first sync (or that sync failed, e.g. offline).
+ * Things made automatically (today's repeat days) wait for this, so a day
+ * finished or deleted on another device isn't made again here.
+ */
+export const heardFromAccount = (a: Pick<AccountState, "status" | "account" | "phase">): boolean =>
+  a.status === "guest" || (a.status === "signed-in" && (!a.account?.verified || !["off", "starting", "choose"].includes(a.phase)));
+
 const set = (patch: Partial<AccountState>) => useAccount.setState(patch);
 
 // ---------------------------------------------------------------------------

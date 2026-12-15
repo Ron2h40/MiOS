@@ -227,6 +227,20 @@ const occurrenceOf = (t: Task): { key: string; sharedId: string } | undefined =>
       : undefined;
 
 /**
+ * A repeat day or calendar occurrence just as it was made: still in Ready,
+ * its state never changed and not edited by hand. Every device makes the same
+ * one, so another device's copy of it always knows at least as much.
+ */
+export const isUntouchedCopy = (t: Task): boolean =>
+  !!occurrenceOf(t) && t.state === "ready" && !t.oneOff && t.stateChangedAt === t.createdAt;
+
+/** Untouched copies of days already deleted or replaced (in `archive`), made by a device that hadn't heard yet. */
+export const deletedCopies = (tasks: readonly Task[], archived: readonly Task[]): Set<string> => {
+  const gone = new Set(archived.map((t) => t.id));
+  return new Set(tasks.filter((t) => gone.has(t.id) && isUntouchedCopy(t)).map((t) => t.id));
+};
+
+/**
  * Extra copies of one occurrence (a repeat's day, or a calendar item's
  * occurrence) made by a tab or device still on the old random ids, mapped to
  * the copy that stays. The copy kept is one that's been worked on, else the
@@ -239,14 +253,13 @@ export const duplicateOccurrences = (tasks: readonly Task[]): Map<string, string
     const o = occurrenceOf(t);
     if (o) groups.set(o.key, [...(groups.get(o.key) ?? []), t]);
   }
-  const untouched = (t: Task) => t.state === "ready" && !t.oneOff && t.stateChangedAt === t.createdAt;
   const out = new Map<string, string>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
     const shared = (t: Task) => (t.id === occurrenceOf(t)!.sharedId ? 0 : 1);
     const sorted = [...group].sort((a, b) => shared(a) - shared(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-    const keep = sorted.find((t) => !untouched(t)) ?? sorted[0];
-    for (const t of sorted) if (t !== keep && untouched(t)) out.set(t.id, keep.id);
+    const keep = sorted.find((t) => !isUntouchedCopy(t)) ?? sorted[0];
+    for (const t of sorted) if (t !== keep && isUntouchedCopy(t)) out.set(t.id, keep.id);
   }
   return out;
 };

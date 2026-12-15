@@ -1,4 +1,4 @@
-import { monthKey, sealCutoff, type MiosEvent } from "@/core";
+import { isUntouchedCopy, monthKey, sealCutoff, type MiosEvent, type Task } from "@/core";
 import { fieldMerge, TASK_RULES } from "@/integrations/firebase/merge";
 import type { Merge } from "@/integrations/firebase/reconcile";
 import type { AnalysisEntry } from "./ai";
@@ -108,9 +108,30 @@ const events: Collection<MiosData> = {
   },
 };
 
+/**
+ * A task changed on two devices. One device can make today's copy of a repeat
+ * (or of a calendar item) before it has heard from the others, with nothing
+ * synced yet to compare against. That fresh copy says nothing new: the other
+ * device's copy wins whole, so a day finished or started there isn't undone.
+ * Everything else settles field by field.
+ */
+const byFields = fieldMerge(TASK_RULES);
+export const mergeTask: Merge = (local, remote, id, base) => {
+  if (base === undefined) {
+    try {
+      const [l, r] = [JSON.parse(local) as Task, JSON.parse(remote) as Task];
+      if (isUntouchedCopy(l)) return remote;
+      if (isUntouchedCopy(r)) return local;
+    } catch {
+      // Not a task: settled as below.
+    }
+  }
+  return byFields(local, remote, id, base);
+};
+
 export const MIOS_COLLECTIONS: readonly Collection<MiosData>[] = [
   // Changed on two devices at once: settled field by field (see merge.ts).
-  keyed("tasks", (s) => s.tasks, (tasks) => ({ tasks }), (t) => t.id, undefined, fieldMerge(TASK_RULES)),
+  keyed("tasks", (s) => s.tasks, (tasks) => ({ tasks }), (t) => t.id, undefined, mergeTask),
   events,
   keyed("archive", (s) => s.archive, (archive) => ({ archive }), (a) => a.task.id),
   keyed("repeats", (s) => s.repeats, (repeats) => ({ repeats }), (r) => r.id, undefined, fieldMerge()),

@@ -153,6 +153,14 @@
   width: min(480px, calc(100vw - 32px));
   padding: 0;
 }
+/* Keyboard open on a phone (KeyboardInset): the dialog starts at the top of the visible area and fits above the keyboard. */
+:global(html[data-keyboard]) .dialog {
+  margin: 0 auto;
+  top: calc(var(--vv-top, 0px) + 8px);
+  bottom: auto;
+  max-height: calc(var(--vvh, 100dvh) - 16px);
+  overflow: auto;
+}
 .dialog::backdrop {
   background: rgba(0, 0, 0, 0.32);
   backdrop-filter: blur(4px);

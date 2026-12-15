@@ -1111,3 +1111,82 @@ describe("a sealed month's AI conclusion", () => {
     expect(saved().conclusion).toBe("Back on track.");
   });
 });
+
+describe("today's repeat day, on a device that hasn't heard yet", () => {
+  const dayOf = (ms: number) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  /** A daily repeat made yesterday, then this device closed until this morning. */
+  const yesterdaysRepeat = async () => {
+    await signIn();
+    const first = st().addRepeatingTask({ title: "Stretch", mode: "daily-life", priority: 3 }, { kind: "daily" });
+    await settle();
+    stopWatch?.();
+    tick(60 * 24);
+    const seriesId = first.repeat!.seriesId;
+    const day = dayOf(Date.now());
+    return { seriesId, day, id: `repeat-${seriesId}-${day}` };
+  };
+  /** Today's day as the other device made it an hour ago. */
+  const theirs = (seriesId: string, day: string, id: string): Task => {
+    const made = new Date(Date.now() - 60 * 60_000).toISOString();
+    return { ...st().tasks[0], id, repeat: { seriesId, day }, createdAt: made, updatedAt: made, stateChangedAt: made, state: "ready", actualMinutes: 0, completedAt: undefined };
+  };
+  const reopen = async () => {
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    st().dropDuplicateDays();
+    await settle();
+  };
+
+  it("finished on the other device: this device's fresh copy doesn't undo it", async () => {
+    const { seriesId, day, id } = await yesterdaysRepeat();
+    const done = new Date(Date.now() - 30 * 60_000).toISOString();
+    other.quietPut("tasks", id, { ...theirs(seriesId, day, id), state: "done", completedAt: done, stateChangedAt: done, updatedAt: done, actualMinutes: 20 });
+    // Made here before the account was heard from (a tab back from sleep, or older code).
+    st().runDaily();
+    expect(task(id)?.state).toBe("ready");
+    await reopen();
+    expect(task(id)?.state).toBe("done");
+    expect(remoteTask(id)?.state).toBe("done");
+  });
+
+  it("deleted on the other device: it stays deleted", async () => {
+    const { seriesId, day, id } = await yesterdaysRepeat();
+    const gone = theirs(seriesId, day, id);
+    other.quietPut("archive", id, { task: gone, reason: "deleted", at: new Date(Date.now() - 30 * 60_000).toISOString() });
+    st().runDaily();
+    expect(task(id)).toBeDefined();
+    await reopen();
+    expect(task(id)).toBeUndefined();
+    expect(remoteTask(id)).toBeUndefined();
+    expect(st().archive.map((a) => a.task.id)).toContain(id);
+  });
+
+  it("finished there while this device, listening, made its own copy at the same moment: it ends finished", async () => {
+    const { seriesId, day, id } = await yesterdaysRepeat();
+    stopWatch = startAccountWatch();
+    fake.state.account!(ME);
+    await settle();
+    st().runDaily();
+    const done = new Date(Date.now() - 60_000).toISOString();
+    other.put("tasks", id, { ...theirs(seriesId, day, id), state: "done", completedAt: done, stateChangedAt: done, updatedAt: done, actualMinutes: 20 });
+    await settle();
+    expect(task(id)?.state).toBe("done");
+    expect(remoteTask(id)?.state).toBe("done");
+  });
+
+  it("not made until this browser has heard from the account", async () => {
+    const { heardFromAccount } = await import("../account");
+    const signedIn = { status: "signed-in" as const, account: ME };
+    expect(heardFromAccount({ status: "loading", account: null, phase: "off" })).toBe(false);
+    expect(heardFromAccount({ status: "guest", account: null, phase: "off" })).toBe(true);
+    expect(heardFromAccount({ ...signedIn, phase: "starting" })).toBe(false);
+    expect(heardFromAccount({ ...signedIn, phase: "choose" })).toBe(false);
+    expect(heardFromAccount({ ...signedIn, phase: "synced" })).toBe(true);
+    expect(heardFromAccount({ ...signedIn, phase: "error" })).toBe(true);
+    expect(heardFromAccount({ ...signedIn, account: { ...ME, verified: false }, phase: "off" })).toBe(true);
+  });
+});
