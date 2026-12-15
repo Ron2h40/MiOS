@@ -189,6 +189,50 @@ export const startOfDay = (t: number): number => {
 /** A nicotine dose that counts as a dose (not a patch, which is a steady infusion). */
 const isNicotineDose = (item: ResourceItem | undefined): boolean => !!item?.nicotine && item.nicotine.form !== "patch";
 
+/**
+ * Lookups built once per list of logs (the store replaces the list on every
+ * change): each log's time, and the sorted times of cigarettes and nicotine
+ * doses. Charts ask about these at every point, so scanning every log each
+ * time made a day's chart take seconds with a month of logs.
+ */
+interface EntryIndex {
+  at: Map<ResourceEntry, number>;
+  smoke: number[];
+  nicotine: number[];
+}
+const indexes = new WeakMap<readonly ResourceEntry[], { items: ReadonlyMap<string, ResourceItem>; index: EntryIndex }>();
+
+const indexOf = (input: Pick<ResourceInputs, "entries" | "items">): EntryIndex => {
+  const hit = indexes.get(input.entries);
+  if (hit && hit.items === input.items) return hit.index;
+  const index: EntryIndex = { at: new Map(), smoke: [], nicotine: [] };
+  for (const e of input.entries) {
+    const t = Date.parse(e.at);
+    const item = input.items.get(e.itemId);
+    index.at.set(e, t);
+    if (item?.nicotine?.smoke) index.smoke.push(t);
+    if (isNicotineDose(item)) index.nicotine.push(t);
+  }
+  index.smoke.sort((a, b) => a - b);
+  index.nicotine.sort((a, b) => a - b);
+  indexes.set(input.entries, { items: input.items, index });
+  return index;
+};
+
+/** How many of the sorted `xs` are below `x` (or at most `x`, with `orEqual`). */
+const countBelow = (xs: readonly number[], x: number, orEqual = false): number => {
+  let lo = 0;
+  let hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] < x || (orEqual && xs[mid] === x)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+const timeOf = (input: Pick<ResourceInputs, "entries" | "items">, e: ResourceEntry): number => indexOf(input).at.get(e) ?? Date.parse(e.at);
+
 /** Items logged with a count: their share of one serving (12 puffs = 1.2). */
 const countScale = (item: ResourceItem, e: ResourceEntry): number =>
   item.count && e.count !== undefined ? Math.max(0, e.count) / item.count.perServing : 1;
@@ -198,26 +242,17 @@ export const REPEAT_DOSE = { drop: 0.5, windowHours: 3 } as const;
 
 const repeatDoseFactor = (input: ResourceInputs, e: ResourceEntry): number => {
   if (!isNicotineDose(input.items.get(e.itemId))) return 1;
-  const at = Date.parse(e.at);
-  let n = 0;
-  for (const o of input.entries) {
-    if (o === e || !isNicotineDose(input.items.get(o.itemId))) continue;
-    const t = Date.parse(o.at);
-    if (t < at && at - t < REPEAT_DOSE.windowHours * HOUR_MS) n++;
-  }
+  const at = timeOf(input, e);
+  const { nicotine } = indexOf(input);
+  // Other doses strictly within the window before this one.
+  const n = countBelow(nicotine, at) - countBelow(nicotine, at - REPEAT_DOSE.windowHours * HOUR_MS, true);
   return 1 / (1 + REPEAT_DOSE.drop * n);
 };
 
 /** When the next nicotine dose after this one was taken (its dip ends there). */
 const nextNicotineDose = (input: ResourceInputs, e: ResourceEntry): number => {
-  const at = Date.parse(e.at);
-  let next = Infinity;
-  for (const o of input.entries) {
-    if (o === e || !isNicotineDose(input.items.get(o.itemId))) continue;
-    const t = Date.parse(o.at);
-    if (t > at && t < next) next = t;
-  }
-  return next;
+  const { nicotine } = indexOf(input);
+  return nicotine[countBelow(nicotine, timeOf(input, e), true)] ?? Infinity;
 };
 
 /**
@@ -229,11 +264,8 @@ const nextNicotineDose = (input: ResourceInputs, e: ResourceEntry): number => {
 export const SMOKER_CAFFEINE = { factor: 0.65, fullForDays: 1, recoverDays: 7 } as const;
 
 export const smokerCaffeineFactor = (input: ResourceInputs, at: number): number => {
-  let last = -Infinity;
-  for (const o of input.entries) {
-    const t = Date.parse(o.at);
-    if (t <= at && t > last && input.items.get(o.itemId)?.nicotine?.smoke) last = t;
-  }
+  const { smoke } = indexOf(input);
+  const last = smoke[countBelow(smoke, at, true) - 1] ?? -Infinity;
   const days = (at - last) / (24 * HOUR_MS);
   const { factor, fullForDays, recoverDays } = SMOKER_CAFFEINE;
   if (days <= fullForDays) return factor;
@@ -295,14 +327,15 @@ export const levelsAt = (input: ResourceInputs, t: number): Record<ResourceKey, 
   let sleep: ResourceEntry | undefined;
   for (const e of input.entries) {
     const item = input.items.get(e.itemId);
-    if (!item || Date.parse(e.at) > t) continue;
+    if (!item || timeOf(input, e) > t) continue;
     const tol = input.tolerances[e.itemId] ?? DEFAULT_TOLERANCE;
     if (item.kind === "sleep") {
       if (!sleep || e.at > sleep.at) sleep = e;
       continue;
     }
-    const hours = (t - Date.parse(e.at)) / HOUR_MS;
-    const duration = tol.duration * (item.caffeine ? smokerCaffeineFactor(input, Date.parse(e.at)) : 1);
+    const at = timeOf(input, e);
+    const hours = (t - at) / HOUR_MS;
+    const duration = tol.duration * (item.caffeine ? smokerCaffeineFactor(input, at) : 1);
     let f = curveAt(item.shape, hours, duration);
     if (item.tail && input.dailyNicotine && t < nextNicotineDose(input, e)) f += curveAt(item.tail, hours, duration);
     if (!f) continue;

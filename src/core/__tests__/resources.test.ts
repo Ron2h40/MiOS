@@ -237,3 +237,16 @@ describe("nicotine", () => {
     expect(nearBedtime(Date.now(), usualBedtime([], PRESETS_BY_ID))).toBe(false);
   });
 });
+
+describe("chart speed", () => {
+  it("a month of heavy logging still draws a day quickly (no scan of every log per point)", () => {
+    // 30 days (the most kept) of coffee, tea, meals, water, 10 cigarettes and 8 vape sessions a day.
+    const perDay = ["coffee", "coffee", "tea", "meal", "meal", "water", "water", ...Array(10).fill("cigarette"), ...Array(8).fill("vape-session")];
+    const entries: ResourceEntry[] = [];
+    for (let d = 0; d < 30; d++) perDay.forEach((id, i) => entries.push({ id: `${d}-${i}`, itemId: id, at: new Date(T0 + d * 24 * H + (7 + i * 0.6) * H).toISOString() }));
+    const started = performance.now();
+    daySeries({ entries, items: PRESETS_BY_ID, tolerances: {}, intervals: [], dailyNicotine: true }, T0 + 29 * 24 * H, 10);
+    // About 45 ms on a laptop; scanning every log per point took over 2 s.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
