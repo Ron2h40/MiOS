@@ -1,4 +1,4 @@
-import type { MiosEvent } from "@/core";
+import { monthKey, sealCutoff, type MiosEvent } from "@/core";
 import { fieldMerge, TASK_RULES } from "@/integrations/firebase/merge";
 import type { Merge } from "@/integrations/firebase/reconcile";
 import type { AnalysisEntry } from "./ai";
@@ -156,3 +156,19 @@ export const AI_COLLECTIONS: readonly Collection<AiData>[] = [
 
 /** Every synced collection name, for the security rules. */
 export const SYNCED_COLLECTIONS = [...MIOS_COLLECTIONS, ...AI_COLLECTIONS].map((c) => c.name);
+
+/** For sync's safety check: is a deleted item one that sealing removes (old enough to be sealed)? */
+export const isSealedRemoval = (collection: string, id: string, json: string | undefined, now = Date.now()): boolean => {
+  const through = sealCutoff(now);
+  try {
+    // A day's doc (UTC day) wholly before the cutoff.
+    if (collection === "events") return Date.parse(`${id}T00:00:00Z`) + 86_400_000 <= through;
+    if (!json) return false;
+    const item = JSON.parse(json) as { state?: string; completedAt?: string; day?: string };
+    if (collection === "tasks") return item.state === "done" && !!item.completedAt && Date.parse(item.completedAt) < through;
+    if (collection === "medLogs") return !!item.day && item.day.slice(0, 7) < monthKey(through);
+  } catch {
+    // Not something sealing removes.
+  }
+  return false;
+};

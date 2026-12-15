@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { aiAccessNotice } from "@/ai/access";
 import { firebaseConfigured } from "@/integrations/firebase/client";
 import { chooseFirstSync, retrySync, startAccountWatch, useAccount } from "@/state/account";
+import { sealedToday, sealOldMonths } from "@/state/sealing";
 import { formatWhen } from "@/ui/format";
 import { Button, Dialog } from "@/ui/primitives";
 import { FeedbackLink } from "./FeedbackLink";
@@ -11,9 +12,30 @@ import { SignInDialog, VerifyDialog } from "./SignInDialog";
 import { SignOutDialog } from "./SignOutDialog";
 import s from "./account.module.css";
 
+/**
+ * History in chunks: once a day per device (checked hourly), months old
+ * enough are sealed, after sync has settled when signed in. A failure leaves
+ * everything in place and is tried again at the next check.
+ */
+function useSealing() {
+  const status = useAccount((st) => st.status);
+  const phase = useAccount((st) => st.phase);
+  useEffect(() => {
+    if (status === "loading") return;
+    const check = () => {
+      if (sealedToday()) return;
+      void sealOldMonths().catch((e) => console.warn("MiOS couldn't file away older months:", e));
+    };
+    check();
+    const timer = setInterval(check, 3_600_000);
+    return () => clearInterval(timer);
+  }, [status, phase]);
+}
+
 /** Mounted once in the app shell: follows sign-in, and asks the first-sync question when needed. */
 export function AccountRuntime() {
   useEffect(() => startAccountWatch(), []);
+  useSealing();
   const choice = useAccount((st) => st.choice);
   if (!choice) return <SyncProgress />;
   return (

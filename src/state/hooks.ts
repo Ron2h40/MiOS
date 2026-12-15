@@ -11,10 +11,8 @@ import {
   dueRewards,
   gateWith,
   recentEvents,
-  sealedFromData,
   startOfLocalDay,
   streakWith,
-  type SealedHistory,
   periodStats,
   type DueReward,
   type Wrap,
@@ -39,6 +37,8 @@ import {
   visibleEvents,
 } from "@/core";
 import { accountOfSource } from "@/integrations/google/mapping";
+import { useSealedHeads } from "./chunkStore";
+import { sealedNowFor, type SealedNow } from "./sealedSource";
 import { googleAccounts, useMios, type GoogleState } from "./store";
 
 /**
@@ -105,12 +105,12 @@ export const useModeLoad = (now: string) => {
 
 /**
  * History in chunks: months sealed into summaries, and the events after them.
- * For now the summaries are built from the data still in place (and only
- * rebuilt when old data changes); nothing has been moved out yet.
+ * From the stored chunks once any month is sealed; before that, summarized
+ * from the data still in place.
  */
-export const sealedNow = (now = Date.now()): SealedHistory | null => {
+export const sealedNow = (now = Date.now()): SealedNow => {
   const { events, tasks, archive, meds, startedAt } = useMios.getState();
-  return sealedFromData({ events, tasks, archive, meds, startedAt, now });
+  return sealedNowFor({ events, tasks, archive, meds, startedAt, now });
 };
 
 export const useSealed = (now: string) => {
@@ -119,12 +119,15 @@ export const useSealed = (now: string) => {
   const archive = useMios((s) => s.archive);
   const meds = useMios((s) => s.meds);
   const startedAt = useMios((s) => s.startedAt);
+  const heads = useSealedHeads();
   // The cutoff moves at most once a day.
   const today = startOfLocalDay(Date.parse(now));
   return useMemo(() => {
-    const sealed = sealedFromData({ events, tasks, archive, meds, startedAt, now: today });
-    return { sealed, recent: recentEvents(events, sealed) };
-  }, [events, tasks, archive, meds, startedAt, today]);
+    const { ready, sealed } = sealedNowFor({ events, tasks, archive, meds, startedAt, now: today });
+    return { ready, sealed, recent: recentEvents(events, sealed) };
+    // `heads`: the sealed months changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events, tasks, archive, meds, startedAt, today, heads]);
 };
 
 export const useGuessAccuracy = (now: string) => {
@@ -177,9 +180,10 @@ export const useStreak = (now: string) => {
 
 /** D2: stats drops waiting to be opened (milestones first, then week and month). */
 export const useDueRewards = (now: string) => {
-  const { sealed, recent } = useSealed(now);
+  const { ready, sealed, recent } = useSealed(now);
   const celebrated = useMios((s) => s.celebrated);
-  return useMemo(() => dueRewards(recent, Date.parse(now), celebrated, sealed), [recent, sealed, celebrated, now]);
+  // Not before sealed months are known: a record or streak mark could look new without them.
+  return useMemo(() => (ready ? dueRewards(recent, Date.parse(now), celebrated, sealed) : []), [ready, recent, sealed, celebrated, now]);
 };
 
 /** Build the cards for a reward from current data (D1, D3, D4). */
@@ -196,7 +200,7 @@ export const makeWrap = (reward: Pick<DueReward, "key" | "kind" | "headline" | "
     dailyNicotine: !!settings.dailyNicotine,
   };
   const charts = averageLevels(input, reward.from, reward.to);
-  const sealed = sealedNow(now);
+  const { sealed } = sealedNow(now);
   const recent = recentEvents(events, sealed);
   return buildWrap({
     reward,

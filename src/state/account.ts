@@ -25,9 +25,9 @@ import {
   type RemoteChange,
 } from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
-import { clearDeviceChunks } from "./chunkStore";
+import { clearDeviceChunks, deleteDeviceStore, deviceHeads, forgetSealed } from "./chunkStore";
 import { googleAccounts, useMios, type MiosData } from "./store";
-import { AI_COLLECTIONS, MIOS_COLLECTIONS, SYNCED_COLLECTIONS, type AiData, type Collection } from "./syncCollections";
+import { AI_COLLECTIONS, isSealedRemoval, MIOS_COLLECTIONS, SYNCED_COLLECTIONS, type AiData, type Collection } from "./syncCollections";
 
 /**
  * Accounts and sync. Guests keep everything in this browser, as before.
@@ -243,7 +243,9 @@ const flush = async (s: Session): Promise<void> => {
         // Checked again right before writing: another tab may have signed out meanwhile.
         if (!ownsCopy(s.uid)) return abandon(s);
         const deleting = [...changes.values()].filter((v) => v === null).length;
-        if (GUARDED.has(c.name) && isMass(deleting, base.size) && !backedUpJustNow()) {
+        // Old months moving into sealed chunks isn't a mass deletion: they're kept there.
+        const notSealed = [...changes].filter(([id, v]) => v === null && !isSealedRemoval(c.name, id, s.text.get(c.name)?.get(id))).length;
+        if (GUARDED.has(c.name) && isMass(notSealed, base.size) && !backedUpJustNow()) {
           const what = `${deleting} ${LABEL[c.name] ?? c.name}`;
           if (await backupAccount(s.uid, `Before deleting ${what}`)) {
             set({ notice: `MiOS saved a backup before deleting ${what}. Settings → Account → Restore a backup brings them back.` });
@@ -288,7 +290,7 @@ const onRemote = (s: Session, side: Side<unknown>, c: Collection<unknown>, chang
   const local = c.read(side.get());
   const base = baseOf(s, c.name);
   // Most of this kind of data deleted elsewhere at once: keep a backup of this device's copy first.
-  const gone = changes.filter((ch) => ch.v === null && local.has(ch.id)).length;
+  const gone = changes.filter((ch) => ch.v === null && local.has(ch.id) && !isSealedRemoval(c.name, ch.id, local.get(ch.id))).length;
   if (GUARDED.has(c.name) && isMass(gone, local.size) && !backedUpJustNow()) {
     void saveSafely(s.uid, localData(), `This device's copy, before another device deleted ${gone} ${LABEL[c.name] ?? c.name}`);
   }
@@ -396,6 +398,8 @@ const start = async (uid: string): Promise<void> => {
       set({ phase: "starting", choice: undefined });
       if (!keepLocal) {
         replaceLocal = true;
+        // This browser's sealed months go with the rest of its data.
+        void deleteDeviceStore();
         // Treat this browser's data as already synced, so the account's copy replaces it.
         base = new Map();
         text = new Map();
@@ -419,8 +423,12 @@ const start = async (uid: string): Promise<void> => {
       }
     }
     // Most of some kind of data about to be deleted on one side: back that side up first.
-    const lost = (name: string, toward: "toLocal" | "toRemote") => [...(plans.get(name)?.[toward].values() ?? [])].filter((v) => v === null).length;
     const here = localData();
+    // Old months moving into sealed chunks (on another device, or here before a reload) don't count: they're kept there.
+    const lost = (name: string, toward: "toLocal" | "toRemote") =>
+      [...(plans.get(name)?.[toward] ?? [])].filter(
+        ([id, v]) => v === null && !isSealedRemoval(name, id, toward === "toLocal" ? here[name]?.[id] : remote.get(name)?.get(id)),
+      ).length;
     const massLost = (toward: "toLocal" | "toRemote") =>
       [...plans.keys()].find((name) => {
         const size = toward === "toLocal" ? Object.keys(here[name] ?? {}).length : (remote.get(name)?.size ?? 0);
@@ -698,6 +706,9 @@ export const checkBeforeSignOut = async (): Promise<SignOutRisk> => {
     const items = unsavedCount(loadBase(account.uid) ?? new Map());
     return items ? { kind: "unsaved", items, reason: message } : { kind: "safe" };
   }
+  // Sealed months from before signing in that haven't reached the account yet are only here.
+  const notUploaded = (await deviceHeads().catch(() => [])).length;
+  if (notUploaded) return { kind: "unsaved", items: notUploaded, reason: "Older months from before you signed in haven't reached your account yet." };
   clearTimeout(s.timer);
   const deadline = Date.now() + SIGN_OUT_WAIT_MS;
   const settled = (async () => {
@@ -740,6 +751,22 @@ export const forgetLocalData = () => {
   // The next person on this browser shouldn't reach this person's Google Calendar.
   forgetGoogleToken();
   set({ phase: "off", message: undefined, choice: undefined, lastSyncedAt: undefined });
+};
+
+/**
+ * Erase sealed months (Settings → Erase everything). In the account they're
+ * protected, so it's allowed only right after confirming it's really them
+ * (see firestore.rules); on this device, right away.
+ */
+export const eraseSealedMonths = async (password?: string): Promise<void> => {
+  const { account } = useAccount.getState();
+  if (account?.verified) {
+    await confirmItsYou(password);
+    await deleteAllChunks(account.uid);
+    forgetSealed(account.uid);
+  }
+  await deleteDeviceStore();
+  if (!account?.verified) forgetSealed("device");
 };
 
 /**

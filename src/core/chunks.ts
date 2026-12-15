@@ -127,3 +127,75 @@ export const isSealedTask = (task: Task, through: number | null | undefined): bo
 
 /** What History, Activity and an old task say about sealed months. */
 export const SEALED_NOTE = "Finished tasks are kept as history once their month is filed away (after about a month), and can't be edited.";
+
+// ---------------------------------------------------------------------------
+// Sealing: what goes into a chunk, and what leaves the recent part
+// ---------------------------------------------------------------------------
+
+type Data = { events: readonly MiosEvent[]; tasks: readonly Task[]; medLogs: readonly MedLog[] };
+
+/**
+ * What of a month can be sealed now: tasks finished in it, its medicine
+ * logs, and its events, except those about tasks still open (a task left
+ * running keeps its start, so its time still counts). They're sealed later,
+ * once the task is finished or gone.
+ */
+export const sealableMonth = (month: string, data: Data): MonthDetails => {
+  const open = new Set(data.tasks.filter((t) => t.state !== "done").map((t) => t.id));
+  const d = pickMonth(month, data);
+  return { ...d, events: d.events.filter((e) => !("taskId" in e) || !open.has(e.taskId)) };
+};
+
+const counted = (events: readonly MiosEvent[]) => {
+  const n = new Map<string, number>();
+  for (const e of events) n.set(eventKey(e), (n.get(eventKey(e)) ?? 0) + 1);
+  return n;
+};
+
+/** Items of `d` not in any of `chunks` (events matched as copies, the rest by id). */
+export const notIn = (d: MonthDetails, chunks: readonly MonthDetails[]): MonthDetails => {
+  const left = counted(chunks.flatMap((c) => c.events));
+  const taskIds = new Set(chunks.flatMap((c) => c.tasks.map((t) => t.id)));
+  const logIds = new Set(chunks.flatMap((c) => c.medLogs.map((l) => l.id)));
+  const events = d.events.filter((e) => {
+    const n = left.get(eventKey(e)) ?? 0;
+    if (n > 0) left.set(eventKey(e), n - 1);
+    return n === 0;
+  });
+  return { events, tasks: d.tasks.filter((t) => !taskIds.has(t.id)), medLogs: d.medLogs.filter((l) => !logIds.has(l.id)) };
+};
+
+export const isEmptyDetails = (d: MonthDetails): boolean => !d.events.length && !d.tasks.length && !d.medLogs.length;
+
+/**
+ * The recent part without what `chunks` of `month` hold: only items found in
+ * a chunk leave, each once. A task leaves only while it's still finished in
+ * that month (one reopened since stays).
+ */
+export const withoutSealed = <D extends Data>(data: D, month: string, chunks: readonly MonthDetails[]): D => {
+  const { from, to } = monthSpan(month);
+  const inMonth = (iso: string | undefined) => !!iso && Date.parse(iso) >= from && Date.parse(iso) < to;
+  const left = counted(chunks.flatMap((c) => c.events));
+  const taskIds = new Set(chunks.flatMap((c) => c.tasks.map((t) => t.id)));
+  const logIds = new Set(chunks.flatMap((c) => c.medLogs.map((l) => l.id)));
+  const events = data.events.filter((e) => {
+    if (!inMonth(e.at)) return true;
+    const n = left.get(eventKey(e)) ?? 0;
+    if (n > 0) left.set(eventKey(e), n - 1);
+    return n === 0;
+  });
+  const tasks = data.tasks.filter((t) => !(taskIds.has(t.id) && t.state === "done" && inMonth(t.completedAt)));
+  const medLogs = data.medLogs.filter((l) => !(logIds.has(l.id) && l.day.startsWith(`${month}-`)));
+  return { ...data, events, tasks, medLogs };
+};
+
+/** The months, oldest first, that still have something sealable in place before `through`. */
+export const monthsToSeal = (data: Data, through: number): string[] => {
+  const times = [
+    ...data.events.map((e) => Date.parse(e.at)),
+    ...data.tasks.flatMap((t) => (t.state === "done" && t.completedAt ? [Date.parse(t.completedAt)] : [])),
+    ...data.medLogs.map((l) => monthSpan(l.day.slice(0, 7)).from),
+  ].filter((t) => t < through);
+  if (!times.length) return [];
+  return monthsBetween(Math.min(...times), through).filter((m) => !isEmptyDetails(sealableMonth(m, data)));
+};

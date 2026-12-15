@@ -577,16 +577,23 @@ const awayLength = (days: Record<string, DayNumbers>, t: number): number => {
 // Merging, and reading summaries back
 // ---------------------------------------------------------------------------
 
+/** Days of both, added up where both have the same day (a late addition to a sealed month). */
+const mergeDays = (a: Record<string, DayNumbers>, b: Record<string, DayNumbers>): Record<string, DayNumbers> => {
+  const out = { ...a };
+  for (const [k, n] of Object.entries(b)) out[k] = out[k] ? addNumbers(out[k], n) : n;
+  return out;
+};
+
 /**
- * Two summaries as one: `a` then `b`, back to back. Numbers add up; what's
- * carried on (streak, stage counts, firsts, bests) is `b`'s, since `b` was
- * built on top of `a`.
+ * Two summaries as one: `a` then `b`. Numbers add up; what's carried on
+ * (streak, stage counts, firsts, bests) is `b`'s, since `b` was built on top
+ * of `a`.
  */
 export const mergeSummaries = (a: PeriodSummary, b: PeriodSummary): PeriodSummary => ({
   version: SUMMARY_VERSION,
-  from: a.from,
-  to: b.to,
-  days: { ...a.days, ...b.days },
+  from: a.from < b.from ? a.from : b.from,
+  to: a.to > b.to ? a.to : b.to,
+  days: mergeDays(a.days, b.days),
   totals: addNumbers(a.totals, b.totals),
   guessRatios: [...a.guessRatios, ...b.guessRatios],
   guessErrorSum: round3(a.guessErrorSum + b.guessErrorSum),
@@ -605,6 +612,21 @@ export const mergeSummaries = (a: PeriodSummary, b: PeriodSummary): PeriodSummar
   bests: b.bests,
   doseRun: b.doseRun,
   moments: [...a.moments, ...b.moments],
+});
+
+/**
+ * The summary of a late addition to a sealed month (seq 2, 3…): its numbers
+ * add to the month's, while what's carried on (streak, stage counts, firsts,
+ * bests) stays as the summaries before it left it, and it adds no moments.
+ */
+export const lateSummary = (numbers: PeriodSummary, carried: PeriodSummary): PeriodSummary => ({
+  ...numbers,
+  streak: carried.streak,
+  stages: carried.stages,
+  firsts: carried.firsts,
+  bests: carried.bests,
+  doseRun: carried.doseRun,
+  moments: [],
 });
 
 /** How many weeks after a turn the habit stayed on its new side (at least halfway there), from the days known. */

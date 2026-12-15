@@ -292,8 +292,8 @@ export const saveChunk = async (uid: string, chunk: MonthChunk): Promise<void> =
 };
 
 /** Every sealed month's head (its summary), oldest first: one small read each. */
-export const listChunks = async (uid: string): Promise<ChunkHead[]> => {
-  const snap = await getDocs(history(uid));
+export const listChunks = async (uid: string, fromServer = false): Promise<ChunkHead[]> => {
+  const snap = await (fromServer ? getDocsFromServer(history(uid)) : getDocs(history(uid)));
   return snap.docs
     .map((d) => ({
       id: d.id,
@@ -306,10 +306,11 @@ export const listChunks = async (uid: string): Promise<ChunkHead[]> => {
 };
 
 /** One sealed month's details. They never change, so a copy cached on this device is as good as the server's. */
-export const readChunk = async (uid: string, id: string): Promise<MonthDetails> => {
-  const snap = await getDocs(collection(doc(history(uid), id), "parts"));
-  const parts = snap.docs.sort((a, b) => Number(a.id) - Number(b.id)).map((d) => String(d.get("d") ?? ""));
-  return JSON.parse(parts.join("")) as MonthDetails;
+export const readChunk = async (uid: string, id: string, fromServer = false): Promise<MonthDetails> => {
+  const parts = collection(doc(history(uid), id), "parts");
+  const snap = await (fromServer ? getDocsFromServer(parts) : getDocs(parts));
+  const text = snap.docs.sort((a, b) => Number(a.id) - Number(b.id)).map((d) => String(d.get("d") ?? ""));
+  return JSON.parse(text.join("")) as MonthDetails;
 };
 
 /** Delete every sealed month (deleting the account, right after confirming it's really them). */

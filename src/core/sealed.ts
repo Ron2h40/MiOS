@@ -4,6 +4,7 @@ import type { ArchivedTask } from "./history";
 import type { DailyMed } from "./meds";
 import { monthStart } from "./rewards";
 import { evaluateGate, stageEnteredAt, type GateResult } from "./stages";
+import { monthSpan, type ChunkHead } from "./chunks";
 import { mergeSummaries, summarize, type PeriodSummary } from "./summary";
 import type { ISODateTime, Stage, Task, TaskModeId } from "./types";
 
@@ -130,6 +131,24 @@ export const sealedFromData = (input: SealInput): SealedHistory | null => {
   const key = fingerprint(input, sealCutoff(input.now));
   if (cache?.key !== key) cache = { key, value: sealMonths(input) };
   return cache.value;
+};
+
+const fromHeads = new WeakMap<readonly ChunkHead[], SealedHistory | null>();
+
+/**
+ * Sealed history from stored chunk heads: their summaries in month order
+ * (a month's late additions after it), merged. The recent part starts after
+ * the last sealed month.
+ */
+export const sealedFromHeads = (heads: readonly ChunkHead[]): SealedHistory | null => {
+  if (!heads.length) return null;
+  let out = fromHeads.get(heads);
+  if (out !== undefined) return out;
+  const sorted = [...heads].sort((a, b) => a.month.localeCompare(b.month) || a.seq - b.seq);
+  const months = sorted.map((h) => h.summary);
+  out = { through: monthSpan(sorted.at(-1)!.month).to, months, all: months.reduce(mergeSummaries) };
+  fromHeads.set(heads, out);
+  return out;
 };
 
 /** The stage-up check, with counts from sealed months when the stage was entered before them. */

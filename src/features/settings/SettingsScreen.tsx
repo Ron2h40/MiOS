@@ -1,14 +1,18 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ProtectedBlock } from "@/core";
 import { aiAccessNotice } from "@/ai/access";
 import { plainNames } from "@/ai/backgroundLog";
 import { AccountCard } from "@/features/account/DeleteAccount";
+import { EraseDialog } from "@/features/account/EraseDialog";
 import { AiDisclosureText } from "@/features/ai/AiDisclosure";
-import { backupBeforeBigChange, useAccount } from "@/state/account";
+import { backupBeforeBigChange, eraseSealedMonths, useAccount } from "@/state/account";
 import { useAi } from "@/state/ai";
+import { ownerNow, useSealedHeads } from "@/state/chunkStore";
+import { addChunks, allSealedChunks, sealAgainSoon } from "@/state/sealing";
 import { exportSnapshot, useMios } from "@/state/store";
+import type { MonthChunk } from "@/core";
 import { Button, Card, Empty } from "@/ui/primitives";
 import { useToast } from "@/ui/toast";
 import s from "../progress/progress.module.css";
@@ -23,13 +27,22 @@ export function SettingsScreen() {
   const synced = useAccount((st) => !!st.account?.verified);
   const toast = useToast((st) => st.show);
   const fileRef = useRef<HTMLInputElement>(null);
+  const sealedHeads = useSealedHeads();
+  const [erasing, setErasing] = useState(false);
 
   const setBlocks = (protectedBlocks: ProtectedBlock[]) => updateSettings({ protectedBlocks });
   const patchBlock = (id: string, patch: Partial<ProtectedBlock>) =>
     setBlocks(settings.protectedBlocks.map((b) => (b.id === id ? { ...b, ...patch } : b)));
 
-  const download = () => {
-    const blob = new Blob([exportSnapshot()], { type: "application/json" });
+  const download = async () => {
+    // Older months filed away as history go in the file too.
+    let sealed: MonthChunk[] = [];
+    try {
+      sealed = await allSealedChunks();
+    } catch {
+      if (!confirm("MiOS couldn't read your older months (no connection?). Export without them?")) return;
+    }
+    const blob = new Blob([JSON.stringify({ ...JSON.parse(exportSnapshot()), sealed })], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `mios-export-${new Date().toISOString().slice(0, 10)}.json`;
@@ -45,8 +58,28 @@ export function SettingsScreen() {
   const upload = async (file: File) => {
     // Importing replaces the data, which can delete a lot from the account.
     if (!(await backupFirst("Before Import JSON", "Import"))) return;
-    const r = importData(await file.text());
-    toast(r.ok ? "Data imported." : r.error, r.ok ? "info" : "warn");
+    const text = await file.text();
+    const r = importData(text);
+    if (!r.ok) return toast(r.error, "warn");
+    // Older months in the file are added to the ones already here; none are replaced.
+    const sealed = (JSON.parse(text) as { sealed?: MonthChunk[] }).sealed;
+    const owner = ownerNow();
+    if (Array.isArray(sealed) && sealed.length && owner) {
+      try {
+        await addChunks(owner, sealed);
+      } catch {
+        return toast("Data imported, but its older months couldn't be added. Try importing again when you're online.", "warn");
+      }
+    }
+    sealAgainSoon();
+    toast("Data imported.");
+  };
+
+  /** `sealedToo`: there are sealed months to erase (in the account, `password` or Google confirms it's them). */
+  const eraseAll = async (sealedToo: boolean, password?: string) => {
+    if (sealedToo) await eraseSealedMonths(password);
+    reset();
+    useAi.getState().reset();
   };
 
   return (
@@ -182,21 +215,33 @@ export function SettingsScreen() {
         }
       >
         <div className={s.row}>
-          <Button onClick={download}>Export JSON</Button>
+          <Button onClick={() => void download()}>Export JSON</Button>
           <Button onClick={() => fileRef.current?.click()}>Import JSON</Button>
           <Button
             variant="danger"
             onClick={async () => {
+              // Sealed months in the account are protected: erasing them needs a sign-in check.
+              if (synced && sealedHeads === null) return toast("Still checking your older months. Try again in a moment.", "warn");
+              if (synced && sealedHeads?.length) return setErasing(true);
               const where = synced ? "in your account and on every device" : "in this browser";
               const undo = synced ? " MiOS saves a backup first, which you can restore for 14 days." : " This can't be undone.";
               if (!confirm(`Erase all tasks, stats, AI notes and settings ${where}?${undo}`)) return;
               if (!(await backupFirst("Before Erase everything", "Erase"))) return;
-              reset();
-              useAi.getState().reset();
+              await eraseAll(!synced);
             }}
           >
             Erase everything
           </Button>
+          {erasing && (
+            <EraseDialog
+              onClose={() => setErasing(false)}
+              erase={async (password) => {
+                if (!(await backupFirst("Before Erase everything", "Erase"))) return;
+                await eraseAll(true, password);
+                toast("Everything is erased.");
+              }}
+            />
+          )}
           <input
             ref={fileRef}
             type="file"

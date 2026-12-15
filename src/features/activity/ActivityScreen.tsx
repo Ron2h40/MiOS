@@ -392,7 +392,7 @@ function ProgressCard({
       modeOf,
       isRunning,
       streakDays: (() => {
-        const sealed = sealedNow(nowMs);
+        const { sealed } = sealedNow(nowMs);
         return streakWith(recentEvents(events, sealed), nowMs, sealed).current;
       })(),
       body: bodyWeek(startOfLocalDay(nowMs), bodyData),

@@ -43,7 +43,6 @@ import {
   readyQueue,
   splitByDeadline,
   recentEvents,
-  sealedFromData,
   pauseTask,
   resumeTask,
   startTask,
@@ -81,6 +80,7 @@ import {
   MOVE_TO_TOP_REST_DAYS,
   type TimeCheckPlace,
 } from "@/core";
+import { sealedNowFor } from "./sealedSource";
 
 /**
  * App state. This layer wires the pure rules in `src/core` to persistence and
@@ -910,7 +910,9 @@ export const useMios = create<MiosStore>()(
 
         checkStageUp() {
           const { events, tasks, archive, meds, settings, startedAt } = get();
-          const sealed = sealedFromData({ events, tasks, archive, meds, startedAt, now: Date.now() });
+          const { ready, sealed } = sealedNowFor({ events, tasks, archive, meds, startedAt, now: Date.now() });
+          // Not before sealed months are known: the counts would be partial.
+          if (!ready) return null;
           const gate = gateWith(recentEvents(events, sealed), settings.stage, startedAt, now(), sealed);
           if (gate.ready && gate.to) {
             get().setStage(gate.to, "auto");

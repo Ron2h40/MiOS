@@ -20,7 +20,10 @@ const fake = vi.hoisted(() => {
   };
   const unavailable = () => Object.assign(new Error("offline"), { code: "unavailable" });
   const backups: { id: string; at: number; reason: string; data: Record<string, Record<string, string>> }[] = [];
-  return { cols, listeners, state, col, unavailable, backups, chunksDeleted: 0 };
+  // Sealed months: id → the chunk as saved (JSON, as Firestore would hold it).
+  const chunks = new Map<string, string>();
+  const chunkState = { backupFails: false, readBackDrops: false };
+  return { cols, listeners, state, col, unavailable, backups, chunksDeleted: 0, chunks, chunkState };
 });
 
 vi.mock("@/integrations/firebase/remote", () => ({
@@ -42,7 +45,7 @@ vi.mock("@/integrations/firebase/remote", () => ({
   },
   isDenied: (e: unknown) => (e as { code?: string })?.code === "permission-denied",
   saveBackup: async (_uid: string, data: Record<string, Record<string, string>>, reason: string) => {
-    if (fake.state.offline) throw fake.unavailable();
+    if (fake.state.offline || fake.chunkState.backupFails) throw fake.unavailable();
     fake.backups.push({ id: `b${fake.backups.length}`, at: Date.now(), reason, data: JSON.parse(JSON.stringify(data)) });
   },
   listBackups: async (_uid: string, max = 30) =>
@@ -56,7 +59,30 @@ vi.mock("@/integrations/firebase/remote", () => ({
     for (let i = fake.backups.length - 1; i >= 0; i--) if (fake.backups[i].at < cutoff) fake.backups.splice(i, 1);
   },
   deleteAllBackups: async () => void fake.backups.splice(0),
-  deleteAllChunks: async () => void fake.chunksDeleted++,
+  deleteAllChunks: async () => {
+    fake.chunksDeleted++;
+    fake.chunks.clear();
+  },
+  listChunks: async () => {
+    if (fake.state.offline) throw fake.unavailable();
+    return [...fake.chunks.values()].map((v) => {
+      const { id, month, seq, summary, counts } = JSON.parse(v);
+      return { id, month, seq, summary, counts };
+    });
+  },
+  readChunk: async (_uid: string, id: string) => {
+    if (fake.state.offline) throw fake.unavailable();
+    const details = JSON.parse(fake.chunks.get(id)!).details;
+    // A save that didn't arrive whole.
+    if (fake.chunkState.readBackDrops) details.tasks = details.tasks.slice(1);
+    return details;
+  },
+  saveChunk: async (_uid: string, chunk: { id: string }) => {
+    if (fake.state.offline) throw fake.unavailable();
+    // Like the rules: created once, never changed.
+    if (fake.chunks.has(chunk.id)) throw Object.assign(new Error("denied"), { code: "permission-denied" });
+    fake.chunks.set(chunk.id, JSON.stringify(chunk));
+  },
   // Like the real one: the first answer is the read; changes after it wait until the first sync follows them.
   openCollection: (_uid: string, name: string) => {
     let deliver: ((c: { id: string; v: string | null }[]) => void) | null = null;
@@ -119,6 +145,10 @@ const { hasValidToken, forgetGoogleToken } = await import("@/integrations/google
 const { PassGoneError } = await import("@/integrations/google/renew");
 const { useMios, googleAccounts } = await import("../store");
 const { useAi } = await import("../ai");
+const { addChunks, allSealedChunks, sealOldMonths } = await import("../sealing");
+const { isSealedRemoval } = await import("../syncCollections");
+const { sealedNowFor } = await import("../sealedSource");
+const { useChunks } = await import("../chunkStore");
 
 const st = () => useMios.getState();
 const ME = { uid: "u1", email: "a@b.c", name: null, verified: true, provider: "password" as const, hasPassword: true };
@@ -178,6 +208,9 @@ beforeEach(() => {
   fake.listeners.clear();
   fake.state.offline = false;
   fake.backups.splice(0);
+  fake.chunks.clear();
+  fake.chunkState.backupFails = false;
+  fake.chunkState.readBackDrops = false;
   storage.clear();
   st().reset();
   useAi.getState().reset();
@@ -805,5 +838,173 @@ describe("Google Calendar's lasting connections", () => {
     st().updateGoogle({ enabled: true, accounts: [{ ...A, pass: "p1" }, { id: "work@co.com", calendars: [], pass: "p2" }] });
     await deleteAccount();
     expect(pass.revoke.sort()).toEqual(["p1", "p2"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("sealing old months (history in chunks)", () => {
+  /** Six tasks finished in August, one still open, and one finished in September. */
+  const august = () => {
+    vi.setSystemTime(new Date(2026, 7, 10, 9, 0));
+    const done = ["A", "B", "C", "D", "E", "F"].map((t) => add(t));
+    for (const t of done) st().setTaskState(t.id, "done");
+    const open = add("Still open");
+    vi.setSystemTime(new Date(2026, 8, 12, 9, 0));
+    const sept = add("September");
+    st().setTaskState(sept.id, "done");
+    return { done, open, sept };
+  };
+  const october = () => vi.setSystemTime(new Date(2026, 9, 5, 9, 0));
+  const ids = () => st().tasks.map((t) => t.id);
+
+  it("saves August, checks it, then removes it here and from the account, with one backup and no mass-deletion notice", async () => {
+    await signIn();
+    const { done, open, sept } = august();
+    await settle();
+    expect(fake.col("tasks").size).toBe(8);
+    const eventsBefore = st().events.length;
+    october();
+    const report = await sealOldMonths();
+    await settle();
+
+    expect(report).toEqual({ saved: ["2026-08-1"], cleared: ["2026-08"] });
+    const chunk = JSON.parse(fake.chunks.get("2026-08-1")!);
+    expect(chunk.details.tasks.map((t: Task) => t.id).sort()).toEqual(done.map((t) => t.id).sort());
+    // Gone from the recent part, here and in the account; the open task and September stay.
+    expect(ids().sort()).toEqual([open.id, sept.id].sort());
+    expect([...fake.col("tasks").keys()].sort()).toEqual([open.id, sept.id].sort());
+    // The open task's events stay with it.
+    expect(st().events.some((e) => "taskId" in e && e.taskId === open.id)).toBe(true);
+    expect(st().events.length + chunk.details.events.length).toBe(eventsBefore);
+    expect(fake.backups.map((b) => b.reason)).toEqual(["Before filing away old months"]);
+    expect(useAccount.getState().notice).toBeUndefined();
+    expect(useAccount.getState().phase).toBe("synced");
+    // Readers now take August from the stored chunk.
+    const now = sealedNowFor({ ...st(), now: Date.now() });
+    expect(now.ready).toBe(true);
+    expect(now.sealed?.all.totals).toEqual(chunk.summary.totals);
+  });
+
+  it("running again changes nothing; a task that arrives late for August goes in a second chunk", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    await sealOldMonths();
+    await settle();
+    expect(await sealOldMonths()).toEqual({ saved: [], cleared: [] });
+    // Another device still had a finished August task, and syncs it now.
+    other.put("tasks", "late", { ...JSON.parse(JSON.stringify(st().tasks[0])), id: "late", title: "Late", state: "done", completedAt: new Date(2026, 7, 20).toISOString() });
+    await settle();
+    expect(ids()).toContain("late");
+    const report = await sealOldMonths();
+    await settle();
+    expect(report.saved).toEqual(["2026-08-2"]);
+    expect(ids()).not.toContain("late");
+    expect(JSON.parse(fake.chunks.get("2026-08-2")!).details.tasks.map((t: Task) => t.id)).toEqual(["late"]);
+  });
+
+  it("removes nothing if the saved month doesn't read back whole", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    fake.chunkState.readBackDrops = true;
+    await expect(sealOldMonths()).rejects.toThrow(/didn't read back whole/);
+    expect(st().tasks).toHaveLength(8);
+    // The next run finds the chunk, saves only what it lacks, and then removes it all.
+    fake.chunkState.readBackDrops = false;
+    const report = await sealOldMonths();
+    await settle();
+    expect(report.cleared).toEqual(["2026-08"]);
+    expect(st().tasks).toHaveLength(2);
+  });
+
+  it("seals nothing if the first backup can't be saved", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    fake.chunkState.backupFails = true;
+    expect((await sealOldMonths()).skipped).toMatch(/backup/);
+    expect(fake.chunks.size).toBe(0);
+    expect(st().tasks).toHaveLength(8);
+  });
+
+  it("another device's sealing arrives here without a mass-deletion backup", async () => {
+    await signIn();
+    const { done } = august();
+    await settle();
+    october();
+    other.removeAll(
+      "tasks",
+      done.map((t) => t.id),
+    );
+    await settle();
+    expect(st().tasks).toHaveLength(2);
+    expect(fake.backups).toHaveLength(0);
+  });
+
+  it("deleting recent tasks in bulk is still guarded", async () => {
+    await signIn();
+    october();
+    const six = ["A", "B", "C", "D", "E", "F"].map((t) => add(t));
+    for (const t of six) st().setTaskState(t.id, "done");
+    await settle();
+    other.removeAll(
+      "tasks",
+      six.map((t) => t.id),
+    );
+    await settle();
+    expect(fake.backups.map((b) => b.reason)).toEqual(["This device's copy, before another device deleted 6 tasks"]);
+  });
+
+  it("Erase everything with sealed months: confirms it's them, then deletes the chunks", async () => {
+    const { eraseSealedMonths } = await import("../account");
+    await signIn();
+    august();
+    await settle();
+    october();
+    await sealOldMonths();
+    await settle();
+    expect(fake.chunks.size).toBe(1);
+    await eraseSealedMonths("pw");
+    expect(fake.chunks.size).toBe(0);
+    expect(useChunks.getState().heads).toEqual([]);
+  });
+
+  it("Import adds a file's months to the ones already there, and changes none", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    await sealOldMonths();
+    await settle();
+    const exported = await allSealedChunks();
+    expect(exported.map((c) => c.id)).toEqual(["2026-08-1"]);
+    // The same file again: nothing new.
+    expect(await addChunks("u1", exported)).toEqual([]);
+    // A file with one task more for August, and a July of its own.
+    const extra = { ...exported[0].details.tasks[0], id: "from-file" };
+    const july = { ...exported[0], id: "2026-07-1", month: "2026-07", details: { events: [], tasks: [{ ...extra, id: "july", completedAt: new Date(2026, 6, 3).toISOString() }], medLogs: [] } };
+    const aug = { ...exported[0], details: { ...exported[0].details, tasks: [...exported[0].details.tasks, extra] } };
+    expect(await addChunks("u1", [aug, july])).toEqual(["2026-07-1", "2026-08-2"]);
+    expect(JSON.parse(fake.chunks.get("2026-08-2")!).details.tasks.map((t: Task) => t.id)).toEqual(["from-file"]);
+    expect(JSON.parse(fake.chunks.get("2026-08-1")!).details.tasks).toHaveLength(6);
+  });
+
+  it("tells sealing's removals from other deletions", () => {
+    vi.setSystemTime(new Date(2026, 9, 5, 9, 0)); // August is sealed; September isn't yet
+    const done = (completedAt: string) => JSON.stringify({ state: "done", completedAt });
+    expect(isSealedRemoval("tasks", "a", done(new Date(2026, 7, 31, 20).toISOString()))).toBe(true);
+    expect(isSealedRemoval("tasks", "a", done(new Date(2026, 8, 1, 9).toISOString()))).toBe(false);
+    expect(isSealedRemoval("tasks", "a", JSON.stringify({ state: "ready" }))).toBe(false);
+    expect(isSealedRemoval("tasks", "a", undefined)).toBe(false);
+    expect(isSealedRemoval("events", "2026-08-20", undefined)).toBe(true);
+    expect(isSealedRemoval("events", "2026-09-02", undefined)).toBe(false);
+    expect(isSealedRemoval("medLogs", "m", JSON.stringify({ day: "2026-08-31" }))).toBe(true);
+    expect(isSealedRemoval("medLogs", "m", JSON.stringify({ day: "2026-09-01" }))).toBe(false);
+    expect(isSealedRemoval("calendarEvents", "x", "{}")).toBe(false);
   });
 });
