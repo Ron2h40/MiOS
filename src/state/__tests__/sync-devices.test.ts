@@ -56,11 +56,23 @@ vi.mock("@/integrations/firebase/remote", () => ({
     for (let i = fake.backups.length - 1; i >= 0; i--) if (fake.backups[i].at < cutoff) fake.backups.splice(i, 1);
   },
   deleteAllBackups: async () => void fake.backups.splice(0),
-  listen: (_uid: string, name: string, on: (c: { id: string; v: string | null }[]) => void) => {
+  // Like the real one: the first answer is the read; changes after it wait until the first sync follows them.
+  openCollection: (_uid: string, name: string) => {
+    let deliver: ((c: { id: string; v: string | null }[]) => void) | null = null;
+    const waiting: { id: string; v: string | null }[] = [];
+    const on = (c: { id: string; v: string | null }[]) => (deliver ? deliver(c) : waiting.push(...c));
     let set = fake.listeners.get(name);
     if (!set) fake.listeners.set(name, (set = new Set()));
     set.add(on);
-    return () => set.delete(on);
+    const first = fake.state.offline ? Promise.reject(fake.unavailable()) : Promise.resolve(new Map(fake.col(name)));
+    return {
+      first,
+      follow: (cb: (c: { id: string; v: string | null }[]) => void) => {
+        deliver = cb;
+        if (waiting.length) cb(waiting.splice(0));
+      },
+      stop: () => void set.delete(on),
+    };
   },
 }));
 vi.mock("@/integrations/firebase/auth", async (orig) => ({

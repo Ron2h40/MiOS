@@ -13,7 +13,7 @@ import {
   deleteOldBackups,
   isDenied,
   listBackups,
-  listen,
+  openCollection,
   readAll,
   readBackup,
   reconnect,
@@ -364,7 +364,10 @@ const start = async (uid: string): Promise<void> => {
     // Every collection at once: one after another took a round trip each, and a slow connection
     // (an iPad on Wi-Fi) left the old tasks on screen for a long time.
     const names = SIDES.flatMap((side) => side.collections.map((c) => c.name));
-    const reads = await Promise.allSettled(names.map((name) => readAll(uid, name)));
+    // One live query per collection: its first answer is the read, and it then keeps this device up to date.
+    const live = new Map(names.map((name) => [name, openCollection(uid, name, (e) => set({ phase: "error", message: syncMessage(e) }))]));
+    for (const l of live.values()) s.stops.push(l.stop);
+    const reads = await Promise.allSettled(names.map((name) => live.get(name)!.first));
     reads.forEach((r, i) => {
       if (r.status === "fulfilled") return void remote.set(names[i], r.value);
       if (!isDenied(r.reason)) throw r.reason;
@@ -467,14 +470,7 @@ const start = async (uid: string): Promise<void> => {
       s.stops.push(side.subscribe(() => schedule(s)));
       for (const c of side.collections) {
         if (s.blocked.has(c.name)) continue;
-        s.stops.push(
-          listen(
-            uid,
-            c.name,
-            (changes) => onRemote(s, side, c, changes),
-            (e) => set({ phase: "error", message: syncMessage(e) }),
-          ),
-        );
+        live.get(c.name)?.follow((changes) => onRemote(s, side, c, changes));
       }
     }
     // Leaving: save now. Coming back after a while (a tablet that slept, a tab left in the background):

@@ -106,19 +106,55 @@ export interface RemoteChange {
   v: string | null;
 }
 
+/** One synced collection, read and then followed live by a single query. */
+export interface LiveCollection {
+  /** Everything in it, once the server has answered (rejected when offline or refused). */
+  first: Promise<Map<string, string>>;
+  /** Pass on changes from here on; any that arrived after `first` are passed on right away. */
+  follow(onChanges: (changes: RemoteChange[]) => void): void;
+  stop: Unsubscribe;
+}
+
+const offline = () =>
+  Object.assign(new Error("Failed to get documents from server: the client is offline."), { code: "unavailable" });
+
 /**
- * Changes made elsewhere (another device), as they arrive. This browser's own
- * writes are skipped: they're already applied here.
+ * Read a collection and follow it live with one query, so opening the app
+ * reads the account once (a separate read and then a listener read it twice:
+ * Firestore charges a listener's first answer in full). This browser's own
+ * writes are skipped: they're already applied here. Changes that arrive
+ * before `follow` is called wait for it, so the first sync can finish first.
  */
-export const listen = (
-  uid: string,
-  name: string,
-  onChanges: (changes: RemoteChange[]) => void,
-  onError: (e: Error) => void,
-): Unsubscribe =>
-  onSnapshot(
+export const openCollection = (uid: string, name: string, onError: (e: Error) => void): LiveCollection => {
+  let settle!: { resolve: (items: Map<string, string>) => void; reject: (e: unknown) => void };
+  const first = new Promise<Map<string, string>>((resolve, reject) => (settle = { resolve, reject }));
+  let answered = false;
+  let deliver: ((changes: RemoteChange[]) => void) | null = null;
+  const waiting: RemoteChange[] = [];
+  const unsubscribe = onSnapshot(
     col(uid, name),
+    // Metadata changes too, to see the server's first answer apart from a cached one.
+    { includeMetadataChanges: true },
     (snap) => {
+      if (!answered) {
+        if (snap.metadata.fromCache) {
+          // No answer from the server. Nothing cached, or the browser is offline: fail, as a server read would.
+          if (snap.empty || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+            answered = true;
+            unsubscribe();
+            settle.reject(offline());
+          }
+          return;
+        }
+        answered = true;
+        const items = new Map<string, string>();
+        for (const d of snap.docs) {
+          const v = d.get("v");
+          if (typeof v === "string") items.set(idOfDoc(d.id), v);
+        }
+        settle.resolve(items);
+        return;
+      }
       // A document with pending writes is this browser's own change, not news.
       const changes = snap
         .docChanges()
@@ -127,10 +163,25 @@ export const listen = (
           const v = c.doc.get("v");
           return { id: idOfDoc(c.doc.id), v: c.type === "removed" || typeof v !== "string" ? null : v };
         });
-      if (changes.length) onChanges(changes);
+      if (!changes.length) return;
+      if (deliver) deliver(changes);
+      else waiting.push(...changes);
     },
-    onError,
+    (e) => {
+      if (answered) return onError(e);
+      answered = true;
+      settle.reject(e);
+    },
   );
+  return {
+    first,
+    follow(onChanges) {
+      deliver = onChanges;
+      if (waiting.length) onChanges(waiting.splice(0));
+    },
+    stop: unsubscribe,
+  };
+};
 
 // ---------------------------------------------------------------------------
 // Backups: users/{uid}/backups/{id}, its JSON split over parts/{0,1,…}
