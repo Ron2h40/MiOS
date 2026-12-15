@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type { CalendarRef, GoogleLink } from "@/integrations/google/mapping";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { safeStorage } from "./storageHealth";
 import { followOtherTabs } from "./otherTabs";
 import {
   migrateModeIds,
@@ -1343,7 +1344,8 @@ export const useMios = create<MiosStore>()(
       name: STORAGE_KEY,
       version: SCHEMA_VERSION,
       // `window.localStorage` throws on the server, which tells persist to skip storage there.
-      storage: createJSONStorage(() => window.localStorage),
+      // When the browser's storage is full, saving is skipped and the app says so (see storageHealth).
+      storage: createJSONStorage(() => safeStorage(window.localStorage)),
       partialize: ({
         tasks,
         events,

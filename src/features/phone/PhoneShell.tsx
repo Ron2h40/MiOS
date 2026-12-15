@@ -15,6 +15,7 @@ import { GuideFloater } from "@/features/guide/GuideFloater";
 import { KeyboardInset } from "@/ui/KeyboardInset";
 import { useHydrated } from "@/state/hooks";
 import { Toaster } from "@/ui/toast";
+import { StorageFullNotice } from "@/features/account/StorageFullNotice";
 import { PhoneHome } from "./PhoneHome";
 import { PhoneMe } from "./PhoneMe";
 import { PhoneSchedule } from "./PhoneSchedule";
@@ -102,6 +103,7 @@ function Tabs({ mode }: { mode: ModeId; children: ReactNode }) {
       </header>
 
       <div className={s.body}>
+        {hydrated && <StorageFullNotice />}
         {!hydrated ? null : tab === "home" ? (
           <PhoneHome mode={mode} />
         ) : tab === "schedule" ? (
@@ -177,7 +179,10 @@ function SubPage({ title, children }: { title: string; children: ReactNode }) {
         <span />
       </header>
       <div className={s.body}>
-        <div className={s.page}>{children}</div>
+        <div className={s.page}>
+          <StorageFullNotice />
+          {children}
+        </div>
       </div>
     </>
   );

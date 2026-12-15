@@ -19,6 +19,7 @@ import { RewardBanner, StreakBadge } from "@/features/rewards/Rewards";
 import { useAccount } from "@/state/account";
 import { useHydrated, useStage } from "@/state/hooks";
 import { Toaster } from "@/ui/toast";
+import { StorageFullNotice } from "@/features/account/StorageFullNotice";
 import s from "./shell.module.css";
 
 const NAV = [
@@ -83,6 +84,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       <main className={s.main}>
+        {hydrated && <StorageFullNotice />}
         {hydrated && <CheckInBanner />}
         {hydrated && <RewardBanner />}
         {children}
