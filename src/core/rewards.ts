@@ -66,46 +66,87 @@ export interface StreakState {
   activeToday: boolean;
 }
 
+/** Where a streak stands after a day: enough to carry on from there later (a sealed month keeps it). */
+export interface StreakCarry {
+  current: number;
+  longest: number;
+  freezes: number;
+  /** Active days in a row toward the next freeze. */
+  earned: number;
+  runStart: string | null;
+}
+
+export const NO_STREAK: StreakCarry = { current: 0, longest: 0, freezes: 0, earned: 0, runStart: null };
+
+export interface StreakWalk {
+  carry: StreakCarry;
+  /** Days a freeze saved the streak. */
+  frozenDays: string[];
+  /** Days a streak ended, and how long it was. */
+  broke: { day: string; length: number }[];
+}
+
 /**
- * Walk every day from the first active day to today. Today never breaks the
- * streak (the day isn't over). A missed day uses a freeze if one is held;
- * otherwise the streak resets. The longest streak is always kept.
+ * Walk the days from `from` to `to` (both included), starting from `carry`.
+ * `today` never breaks the streak (the day isn't over). A missed day uses a
+ * freeze if one is held; otherwise the streak resets. The longest is kept.
+ */
+export const walkStreak = (
+  days: ReadonlySet<string>,
+  from: number,
+  to: number,
+  today: string,
+  carry: StreakCarry = NO_STREAK,
+  rules: { freezeEvery: number; maxFreezes: number } = STREAK_RULES,
+): StreakWalk => {
+  const c = { ...carry };
+  const out: StreakWalk = { carry: c, frozenDays: [], broke: [] };
+  const last = dayKey(to);
+  for (let d = startOfLocalDay(from); dayKey(d) <= last; d = addDays(d, 1)) {
+    const key = dayKey(d);
+    if (days.has(key)) {
+      if (c.current === 0) c.runStart = key;
+      c.current++;
+      c.earned++;
+      if (c.earned === rules.freezeEvery) {
+        c.freezes = Math.min(rules.maxFreezes, c.freezes + 1);
+        c.earned = 0;
+      }
+      c.longest = Math.max(c.longest, c.current);
+    } else if (key !== today && c.current > 0) {
+      if (c.freezes > 0) {
+        c.freezes--;
+        out.frozenDays.push(key);
+      } else {
+        out.broke.push({ day: key, length: c.current });
+        c.current = 0;
+        c.runStart = null;
+        c.earned = 0;
+      }
+    }
+  }
+  return out;
+};
+
+/**
+ * Walk every day from the first active day to today (or from a sealed
+ * month's `carry`, the day after `carriedTo`). See `walkStreak`.
  */
 export const computeStreak = (
   events: readonly MiosEvent[],
   now: number,
   rules: { freezeEvery: number; maxFreezes: number } = STREAK_RULES,
+  carried?: { carry: StreakCarry; through: number },
 ): StreakState => {
   const days = activeDays(events);
   const today = dayKey(now);
   const state: StreakState = { current: 0, longest: 0, freezes: 0, runStart: null, frozenDays: [], activeToday: days.has(today) };
-  if (!days.size) return state;
-
-  const first = startOfLocalDay(Date.parse([...events].filter(countsForStreak).sort((a, b) => a.at.localeCompare(b.at))[0].at));
-  let earned = 0;
-  for (let d = first; dayKey(d) <= today; d = addDays(d, 1)) {
-    const key = dayKey(d);
-    if (days.has(key)) {
-      if (state.current === 0) state.runStart = key;
-      state.current++;
-      earned++;
-      if (earned === rules.freezeEvery) {
-        state.freezes = Math.min(rules.maxFreezes, state.freezes + 1);
-        earned = 0;
-      }
-      state.longest = Math.max(state.longest, state.current);
-    } else if (key !== today && state.current > 0) {
-      if (state.freezes > 0) {
-        state.freezes--;
-        state.frozenDays.push(key);
-      } else {
-        state.current = 0;
-        state.runStart = null;
-        earned = 0;
-      }
-    }
-  }
-  return state;
+  if (!days.size && !carried) return state;
+  const first = carried
+    ? addDays(startOfLocalDay(carried.through), 1)
+    : startOfLocalDay(Date.parse([...events].filter(countsForStreak).sort((a, b) => a.at.localeCompare(b.at))[0].at));
+  const { carry, frozenDays } = walkStreak(days, first, now, today, carried?.carry ?? NO_STREAK, rules);
+  return { current: carry.current, longest: carry.longest, freezes: carry.freezes, runStart: carry.runStart, frozenDays, activeToday: state.activeToday };
 };
 
 // ---------------------------------------------------------------------------
