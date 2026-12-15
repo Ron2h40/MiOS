@@ -4,6 +4,7 @@ import {
   collection,
   disableNetwork,
   doc,
+  getDocs,
   enableNetwork,
   getDocsFromServer,
   limit,
@@ -16,6 +17,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
+import type { ChunkHead, MonthChunk, MonthDetails } from "@/core";
 import { firestore } from "./client";
 import { docId, idOfDoc } from "./reconcile";
 
@@ -271,4 +273,53 @@ export const deleteOldBackups = async (uid: string): Promise<void> => {
 export const deleteAllBackups = async (uid: string): Promise<void> => {
   const snap = await getDocsFromServer(backups(uid));
   for (const d of snap.docs) await deleteBackup(uid, d.id);
+};
+
+// ---------------------------------------------------------------------------
+// Sealed months: users/{uid}/history/{id}, the details' JSON split over parts/{0,1,…}
+// ---------------------------------------------------------------------------
+
+const history = (uid: string) => collection(firestore(), "users", uid, "history");
+
+/** Save a sealed month, all of it or nothing. The rules refuse it if it exists already: it never changes. */
+export const saveChunk = async (uid: string, chunk: MonthChunk): Promise<void> => {
+  const parts = split(JSON.stringify(chunk.details));
+  const ref = doc(history(uid), chunk.id);
+  const batch = writeBatch(firestore());
+  batch.set(ref, { at: serverTimestamp(), month: chunk.month, seq: chunk.seq, s: JSON.stringify(chunk.summary), parts: parts.length, counts: chunk.counts });
+  parts.forEach((d, i) => batch.set(doc(ref, "parts", String(i)), { at: serverTimestamp(), d }));
+  await batch.commit();
+};
+
+/** Every sealed month's head (its summary), oldest first: one small read each. */
+export const listChunks = async (uid: string): Promise<ChunkHead[]> => {
+  const snap = await getDocs(history(uid));
+  return snap.docs
+    .map((d) => ({
+      id: d.id,
+      month: String(d.get("month")),
+      seq: Number(d.get("seq")),
+      summary: JSON.parse(String(d.get("s"))),
+      counts: d.get("counts") as ChunkHead["counts"],
+    }))
+    .sort((a, b) => a.month.localeCompare(b.month) || a.seq - b.seq);
+};
+
+/** One sealed month's details. They never change, so a copy cached on this device is as good as the server's. */
+export const readChunk = async (uid: string, id: string): Promise<MonthDetails> => {
+  const snap = await getDocs(collection(doc(history(uid), id), "parts"));
+  const parts = snap.docs.sort((a, b) => Number(a.id) - Number(b.id)).map((d) => String(d.get("d") ?? ""));
+  return JSON.parse(parts.join("")) as MonthDetails;
+};
+
+/** Delete every sealed month (deleting the account, right after confirming it's really them). */
+export const deleteAllChunks = async (uid: string): Promise<void> => {
+  const snap = await getDocsFromServer(history(uid));
+  for (const d of snap.docs) {
+    const parts = await getDocsFromServer(collection(d.ref, "parts"));
+    const batch = writeBatch(firestore());
+    for (const p of parts.docs) batch.delete(p.ref);
+    batch.delete(d.ref);
+    await batch.commit();
+  }
 };

@@ -20,7 +20,7 @@ const fake = vi.hoisted(() => {
   };
   const unavailable = () => Object.assign(new Error("offline"), { code: "unavailable" });
   const backups: { id: string; at: number; reason: string; data: Record<string, Record<string, string>> }[] = [];
-  return { cols, listeners, state, col, unavailable, backups };
+  return { cols, listeners, state, col, unavailable, backups, chunksDeleted: 0 };
 });
 
 vi.mock("@/integrations/firebase/remote", () => ({
@@ -56,6 +56,7 @@ vi.mock("@/integrations/firebase/remote", () => ({
     for (let i = fake.backups.length - 1; i >= 0; i--) if (fake.backups[i].at < cutoff) fake.backups.splice(i, 1);
   },
   deleteAllBackups: async () => void fake.backups.splice(0),
+  deleteAllChunks: async () => void fake.chunksDeleted++,
   // Like the real one: the first answer is the read; changes after it wait until the first sync follows them.
   openCollection: (_uid: string, name: string) => {
     let deliver: ((c: { id: string; v: string | null }[]) => void) | null = null;
@@ -515,8 +516,10 @@ describe("signing in, out and away", () => {
     st().logResource("water");
     await settle();
     useAccount.setState({ account: ME });
+    const chunksBefore = fake.chunksDeleted;
     await deleteAccount();
     expect([...fake.cols.values()].every((c) => c.size === 0)).toBe(true);
+    expect(fake.chunksDeleted).toBe(chunksBefore + 1);
     expect(st().tasks).toHaveLength(0);
   });
 });

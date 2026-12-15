@@ -3,8 +3,8 @@ rules_version = '2';
 // MiOS sync. Each person's data lives under users/{uid}/{collection}/{item},
 // and only that person can read or write it, once their email is verified.
 // An account with Google linked counts as verified, however it signed in this
-// time (Google, or a password added to the Google account). Backups, below,
-// can't be changed or deleted early. Everything else is closed.
+// time (Google, or a password added to the Google account). Backups and sealed
+// months, below, can't be changed or deleted early. Everything else is closed.
 //
 // The collection names must match SYNCED_COLLECTIONS in
 // src/state/syncCollections.ts. Paste this file into the Firebase console:
@@ -65,6 +65,38 @@ service cloud.firestore {
           && request.resource.data.at == request.time
           && request.resource.data.d is string;
         allow delete: if isOwner(uid) && canDeleteBackup();
+      }
+    }
+
+    // Sealed months: users/{uid}/history/{month-seq}, its details' JSON split
+    // over parts/{n}. Saved once and never changed (a late addition to a month
+    // gets its own chunk), so a broken or wiped device can't erase history.
+    // Deleted only right after signing in again, when deleting the account.
+    function justSignedIn() {
+      return request.auth.token.auth_time > request.time.toMillis() / 1000 - 300;
+    }
+
+    match /users/{uid}/history/{chunk} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && chunk.matches('^[0-9]{4}-[0-9]{2}-[0-9]+$')
+        && request.resource.data.keys().hasOnly(['at', 'month', 'seq', 's', 'parts', 'counts'])
+        && request.resource.data.at == request.time
+        && request.resource.data.month is string
+        && request.resource.data.seq is int
+        && request.resource.data.s is string
+        && request.resource.data.s.size() < 1000000
+        && request.resource.data.parts is int
+        && request.resource.data.counts is map;
+      allow delete: if isOwner(uid) && justSignedIn();
+
+      match /parts/{part} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['at', 'd'])
+          && request.resource.data.at == request.time
+          && request.resource.data.d is string;
+        allow delete: if isOwner(uid) && justSignedIn();
       }
     }
   }

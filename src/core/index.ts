@@ -28,3 +28,4 @@ export * from "./activity";
 export * from "./runningTime";
 export * from "./summary";
 export * from "./sealed";
+export * from "./chunks";

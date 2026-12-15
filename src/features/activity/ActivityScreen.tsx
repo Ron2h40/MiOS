@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   activityWindow,
+  monthsBetween,
+  monthSpan,
+  SEALED_NOTE,
+  withMonths,
   addLocalDays,
   bodyDay,
   bodyWeek,
@@ -30,6 +34,7 @@ import {
 import { AiCard, type AiStatus } from "@/features/ai/AiHelp";
 import { callAi } from "@/state/ai";
 import { sealedNow, useNow, useStage } from "@/state/hooks";
+import { useMonthDetails, useSealedHeads } from "@/state/chunkStore";
 import { useMios } from "@/state/store";
 import { Button, Card } from "@/ui/primitives";
 import s from "./activity.module.css";
@@ -77,16 +82,24 @@ export function ActivityScreen() {
   const today = startOfLocalDay(nowMs);
   const [range, setRange] = useState<ActivityRange>("day");
   const [day, setDay] = useState(today);
-  const events = useMios((st) => st.events);
-  const tasks = useMios((st) => st.tasks);
+  const liveEvents = useMios((st) => st.events);
+  const liveTasks = useMios((st) => st.tasks);
   const archive = useMios((st) => st.archive);
   const entries = useMios((st) => st.resourceEntries);
-  const medLogs = useMios((st) => st.medLogs);
+  const liveMedLogs = useMios((st) => st.medLogs);
   const meds = useMios((st) => st.meds);
+  // Sealed months this view reaches into (the week before too, for the comparison) are read when it opens them.
+  const heads = useSealedHeads();
+  const span = activityWindow(range, day);
+  const sealedMonths = sealedIn(heads, addLocalDays(span.from, -7), span.to);
+  const opened = useMonthDetails(sealedMonths);
+  const { events, tasks, medLogs } = useMemo(
+    () => withMonths({ events: liveEvents, tasks: liveTasks, medLogs: liveMedLogs }, opened.details),
+    [liveEvents, liveTasks, liveMedLogs, opened.details],
+  );
 
   const look = useMemo(() => taskLookup(tasks, archive, events), [tasks, archive, events]);
   const finished = useMemo(() => finishedTasks(tasks, archive), [tasks, archive]);
-  const span = activityWindow(range, day);
   // A task deleted while running isn't Running now, so its open run is dropped.
   const isRunning = useMemo(() => runningNow(tasks), [tasks]);
   const time = useMemo(() => timeOnTasks(range, day, events, look.mode, nowMs, isRunning), [range, day, events, look, nowMs, isRunning]);
@@ -106,6 +119,8 @@ export function ActivityScreen() {
         <div>
           <h1 className={s.title}>Activity</h1>
           <p className={s.lead}>Everything you did and logged, day by day.</p>
+          {!!heads?.length && <p className={s.sealedNote}>{SEALED_NOTE}</p>}
+          {opened.loading && <p className={s.sealedNote}>Opening an earlier month…</p>}
         </div>
         <div className={s.controls}>
           <div className={s.seg} role="group" aria-label="Range">
@@ -146,7 +161,7 @@ export function ActivityScreen() {
             </div>
           </Card>
 
-          <Timeline events={events} entries={entries} medLogs={medLogs} meds={meds} look={look} until={span.to} today={today} />
+          <Timeline events={events} tasks={tasks} archive={archive} entries={entries} medLogs={medLogs} meds={meds} until={span.to} today={today} />
         </div>
 
         <div className={s.col}>
@@ -432,26 +447,44 @@ function NoteText({ note }: { note: ProgressNote }) {
 
 const DAYS_PER_PAGE = 3;
 
+/** The sealed months among those from `from` to `to`. */
+const sealedIn = (heads: readonly { month: string }[] | null, from: number, to: number): string[] => {
+  if (!heads?.length) return [];
+  const sealed = new Set(heads.map((h) => h.month));
+  return monthsBetween(from, to).filter((m) => sealed.has(m));
+};
+
 function Timeline({
-  events,
+  events: baseEvents,
+  tasks: baseTasks,
+  archive,
   entries,
-  medLogs,
+  medLogs: baseMedLogs,
   meds,
-  look,
   until,
   today,
 }: {
   events: BodyData["events"];
+  tasks: ReturnType<typeof useMios.getState>["tasks"];
+  archive: ReturnType<typeof useMios.getState>["archive"];
   entries: BodyData["entries"];
   medLogs: BodyData["medLogs"];
   meds: BodyData["meds"];
-  look: ReturnType<typeof taskLookup>;
   until: number;
   today: number;
 }) {
   const [kind, setKind] = useState<TimelineKind | "all">("all");
   const [query, setQuery] = useState("");
   const [days, setDays] = useState(DAYS_PER_PAGE);
+  // Going back past the recent part opens the sealed months it reaches.
+  const heads = useSealedHeads();
+  const opened = useMonthDetails(sealedIn(heads, addLocalDays(until, -days), until));
+  const { events, tasks, medLogs } = useMemo(
+    () => withMonths({ events: baseEvents, tasks: baseTasks, medLogs: baseMedLogs }, opened.details),
+    [baseEvents, baseTasks, baseMedLogs, opened.details],
+  );
+  const look = useMemo(() => taskLookup(tasks, archive, events), [tasks, archive, events]);
+  const firstSealed = heads?.length ? monthSpan(heads[0].month).from : null;
   const all = useMemo(() => timeline({ events, entries, items: ITEMS, medLogs, meds, look }), [events, entries, medLogs, meds, look]);
   const searching = query.trim().length > 0;
   const shown = useMemo(() => {
@@ -472,7 +505,7 @@ function Timeline({
     }
     return out;
   }, [shown]);
-  const older = !searching && all.some((i) => Date.parse(i.at) < addLocalDays(until, -days));
+  const older = !searching && (all.some((i) => Date.parse(i.at) < addLocalDays(until, -days)) || (firstSealed !== null && firstSealed < addLocalDays(until, -days)));
 
   return (
     <Card title="Timeline" hint="Newest first. Kept for good." className={s.timelineCard}>

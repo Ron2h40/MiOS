@@ -10,6 +10,7 @@ import { hashOf, reconcile, type Base, type Plan } from "@/integrations/firebase
 import {
   deleteAll,
   deleteAllBackups,
+  deleteAllChunks,
   deleteOldBackups,
   isDenied,
   listBackups,
@@ -24,6 +25,7 @@ import {
   type RemoteChange,
 } from "@/integrations/firebase/remote";
 import { useAi } from "./ai";
+import { clearDeviceChunks } from "./chunkStore";
 import { googleAccounts, useMios, type MiosData } from "./store";
 import { AI_COLLECTIONS, MIOS_COLLECTIONS, SYNCED_COLLECTIONS, type AiData, type Collection } from "./syncCollections";
 
@@ -734,6 +736,7 @@ export const forgetLocalData = () => {
   }
   useMios.getState().reset();
   useAi.getState().reset();
+  void clearDeviceChunks();
   // The next person on this browser shouldn't reach this person's Google Calendar.
   forgetGoogleToken();
   set({ phase: "off", message: undefined, choice: undefined, lastSyncedAt: undefined });
@@ -761,6 +764,7 @@ export const deleteAccount = async (password?: string): Promise<void> => {
     // Allowed now because they just confirmed it's them (see firestore.rules).
     try {
       await deleteAllBackups(account.uid);
+      await deleteAllChunks(account.uid);
     } catch (e) {
       if (!isDenied(e)) throw e;
     }

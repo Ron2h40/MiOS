@@ -7,6 +7,10 @@ import {
   filterHistory,
   getMode,
   historyItems,
+  isSealedTask,
+  monthSpan,
+  SEALED_NOTE,
+  withMonths,
   TASK_MODES,
   type HistoryFilter,
   type HistoryItem,
@@ -15,6 +19,7 @@ import {
   type TaskModeId,
 } from "@/core";
 import { useNow } from "@/state/hooks";
+import { useMonthDetails, useSealedHeads } from "@/state/chunkStore";
 import { useMios } from "@/state/store";
 import { formatMinutes, formatWhen } from "@/ui/format";
 import { Button, Card, Empty, Pill } from "@/ui/primitives";
@@ -53,8 +58,19 @@ export function HistoryScreen() {
   const tasks = useMios((st) => st.tasks);
   const archive = useMios((st) => st.archive);
   const [query, setQuery] = useState<HistoryQuery>({ filter: "all", mode: "all", range: "all", search: "" });
+  // Sealed months: listed below, and their tasks added to the list when opened.
+  const heads = useSealedHeads();
+  const [openMonths, setOpenMonths] = useState<string[]>([]);
+  const opened = useMonthDetails(openMonths);
+  const months = useMemo(() => {
+    const byMonth = new Map<string, number>();
+    for (const h of heads ?? []) byMonth.set(h.month, (byMonth.get(h.month) ?? 0) + h.counts.tasks);
+    return [...byMonth.entries()].sort(([a], [b]) => b.localeCompare(a));
+  }, [heads]);
+  const through = months.length ? monthSpan(months[0][0]).to : null;
+  const withOpened = useMemo(() => withMonths({ events: [], tasks, medLogs: [] }, opened.details).tasks, [tasks, opened.details]);
 
-  const all = useMemo(() => historyItems(tasks, archive, nowMs), [tasks, archive, nowMs]);
+  const all = useMemo(() => historyItems(withOpened, archive, nowMs), [withOpened, archive, nowMs]);
   // Chip counts follow the other filters (mode, range, search), so they always match the list.
   const scoped = useMemo(() => filterHistory(all, { ...query, filter: "all" }, nowMs), [all, query, nowMs]);
   const counts = useMemo(() => countByFilter(scoped), [scoped]);
@@ -69,6 +85,7 @@ export function HistoryScreen() {
           Everything that has ended: finished, overdue, replaced or deleted. Deleted and replaced tasks stay {ARCHIVE_DAYS}{" "}
           days, so you can bring them back.
         </p>
+        {through !== null && <p className={s.sealedNote}>{SEALED_NOTE}</p>}
       </header>
 
       <Card>
@@ -119,13 +136,36 @@ export function HistoryScreen() {
         {shown.length ? (
           <ul className={s.list}>
             {shown.map((item) => (
-              <HistoryRow key={`${item.status}-${item.task.id}`} item={item} now={now} />
+              <HistoryRow key={`${item.status}-${item.task.id}`} item={item} now={now} sealed={isSealedTask(item.task, through)} />
             ))}
           </ul>
         ) : (
           <Empty>{EMPTY[query.filter]}</Empty>
         )}
       </Card>
+
+      {months.length > 0 && (
+        <Card title="Earlier months" hint="Filed away after about a month. Open one to add its tasks to the list above.">
+          <div className={s.filters} role="group" aria-label="Earlier months">
+            {months.map(([month, count]) => {
+              const on = openMonths.includes(month);
+              return (
+                <button
+                  key={month}
+                  type="button"
+                  aria-pressed={on}
+                  className={s.chip}
+                  onClick={() => setOpenMonths((m) => (on ? m.filter((x) => x !== month) : [...m, month]))}
+                >
+                  {new Date(monthSpan(month).from).toLocaleDateString(undefined, { month: "long", year: "numeric" })}{" "}
+                  <span className={s.count}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          {opened.loading && <p className={s.sealedNote}>Opening…</p>}
+        </Card>
+      )}
     </div>
   );
 }
@@ -161,7 +201,7 @@ const endedLabel = (item: HistoryItem, now: Date): string => {
   }
 };
 
-function HistoryRow({ item, now }: { item: HistoryItem; now: string }) {
+function HistoryRow({ item, now, sealed }: { item: HistoryItem; now: string; sealed: boolean }) {
   const restore = useMios((st) => st.restoreTask);
   const purge = useMios((st) => st.purgeArchived);
   const toast = useToast((t) => t.show);
@@ -170,7 +210,8 @@ function HistoryRow({ item, now }: { item: HistoryItem; now: string }) {
   const nowDate = new Date(Date.parse(now));
   const archived = item.status === "replaced" || item.status === "deleted";
   // Finished tasks still in the list can have their time corrected.
-  const editable = item.status === "done" && !archived;
+  // Finished tasks in a sealed month are history: read-only.
+  const editable = item.status === "done" && !archived && !sealed;
   const [editing, setEditing] = useState(false);
 
   return (
@@ -218,6 +259,7 @@ function HistoryRow({ item, now }: { item: HistoryItem; now: string }) {
             </dl>
           </details>
         )}
+        {sealed && <div className={s.expiry}>{SEALED_NOTE}</div>}
         {archived && item.expiresAt && (
           <div className={s.expiry}>Gone for good {formatWhen(item.expiresAt, nowDate)}.</div>
         )}

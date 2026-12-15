@@ -14,6 +14,13 @@
   color: var(--text-secondary);
 }
 
+/* History in chunks: older months are read-only. */
+.sealedNote {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -33,7 +40,8 @@
   font-weight: 600;
 }
 
-.chip[aria-selected="true"] {
+.chip[aria-selected="true"],
+.chip[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent);
   color: #fff;
