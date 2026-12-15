@@ -185,6 +185,17 @@ const builders: { [K in AiKind]: Builder<K> } = {
     ].join("\n"),
     schema: S.obj({ headline: S.str, body: S.str, tip: S.str }),
   }),
+  conclusion: (p) => ({
+    user: [
+      `Below are the numbers for one month (${p.month}) of someone using MiOS. The month stood out: a habit turned, they were away and came back, their stage changed, or habits moved a lot.`,
+      "`conclusion`: one or two sentences saying what happened that month that the numbers alone don't say, for MiOS to read later when it looks back at their history. Third person (\"they\"), plain and factual.",
+      "Use only what's given here; never invent numbers, causes or reasons. If the numbers don't support a clear story, say what changed and leave it at that.",
+      "habits are percentages (null when there was too little to count): ownDecisions (decisions made without AI), thinkFirst (think-first questions answered), closeGuesses (time guesses within 20%), onTime (deadline tasks on time), dosesOnTime (daily medicine doses on time). previousHabits are the month before's.",
+      "Moments: turn (a habit moved 20 points or more from its 4-week average and held; before and after in percent), away and back (days away, days to get back to usual), stage (moved up or back a stage), streakBroke, best and first (personal bests and firsts), week (best or worst week), med (a daily medicine added, paused or stopped), longTask (took 5 times its guess or more).",
+      `Numbers: ${json(p)}`,
+    ].join("\n"),
+    schema: S.obj({ conclusion: S.str }),
+  }),
   guide: (p) => ({
     user: [
       `The user is on this page: ${p.page.slice(0, 80)}.`,
@@ -277,6 +288,8 @@ export const buildPrompt = <K extends AiKind>(call: AiCall<K>): BuiltPrompt => {
   const built = (builders[call.kind] as Builder<K>)(call.payload, call);
   // The guide knows MiOS, not the user: no learned notes, no stage rules.
   if (call.kind === "guide") return { system: `${BASE_RULES}\n${GUIDE_RULES}`, user: built.user, schema: built.schema };
+  // A month's conclusion: from its numbers only (no learned notes), and written for MiOS, not to the user.
+  if (call.kind === "conclusion") return { system: BASE_RULES, user: built.user, schema: built.schema };
   const system = call.kind === "popup" ? BASE_RULES : `${BASE_RULES}\n${stageRule(call.context.stage)}`;
   return { system, user: `${contextBlock(call)}\n\n${built.user}`, schema: built.schema };
 };

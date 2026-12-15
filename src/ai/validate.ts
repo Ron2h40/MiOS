@@ -222,6 +222,10 @@ export const parseResult = <K extends AiKind>(kind: K, raw: unknown, taskIds: re
       return parseProgress(raw) as AiResultMap[K] | null;
     case "guide":
       return parseGuide(raw) as AiResultMap[K] | null;
+    case "conclusion": {
+      const conclusion = isObj(raw) ? str(raw.conclusion, 400) : "";
+      return (conclusion ? { conclusion } : null) as AiResultMap[K] | null;
+    }
     default:
       return null;
   }

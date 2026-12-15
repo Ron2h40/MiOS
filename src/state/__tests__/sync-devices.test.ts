@@ -145,7 +145,7 @@ const { hasValidToken, forgetGoogleToken } = await import("@/integrations/google
 const { PassGoneError } = await import("@/integrations/google/renew");
 const { useMios, googleAccounts } = await import("../store");
 const { useAi } = await import("../ai");
-const { addChunks, allSealedChunks, sealOldMonths } = await import("../sealing");
+const { addChunks, allSealedChunks, CONCLUSION_WAIT_DAYS, sealOldMonths } = await import("../sealing");
 const { isSealedRemoval } = await import("../syncCollections");
 const { sealedNowFor } = await import("../sealedSource");
 const { useChunks } = await import("../chunkStore");
@@ -1006,5 +1006,108 @@ describe("sealing old months (history in chunks)", () => {
     expect(isSealedRemoval("medLogs", "m", JSON.stringify({ day: "2026-08-31" }))).toBe(true);
     expect(isSealedRemoval("medLogs", "m", JSON.stringify({ day: "2026-09-01" }))).toBe(false);
     expect(isSealedRemoval("calendarEvents", "x", "{}")).toBe(false);
+  });
+});
+
+describe("a sealed month's AI conclusion", () => {
+  /** What MiOS's AI service answers, and what it was sent. */
+  const ai = { reply: null as unknown, sent: [] as { kind: string; payload: unknown; context: { notes: string[] } }[] };
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    ai.sent = [];
+    ai.reply = { ok: true, result: { conclusion: "They moved up to teen stage and kept finishing tasks." }, mock: false };
+    globalThis.fetch = (async (_url: string, init: { body: string }) => {
+      ai.sent.push(JSON.parse(init.body));
+      return { json: async () => ai.reply };
+    }) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  /** August with a stage change (a month that stands out), or without one. */
+  const august = (standsOut = true) => {
+    vi.setSystemTime(new Date(2026, 7, 10, 9, 0));
+    for (const title of ["Essay draft", "B", "C"]) st().setTaskState(add(title).id, "done");
+    if (standsOut) st().setStage("teen", "manual");
+  };
+  const october = (day = 5) => vi.setSystemTime(new Date(2026, 9, day, 9, 0));
+  const saved = () => JSON.parse(fake.chunks.get("2026-08-1")!).summary;
+
+  it("is written from the numbers only and saved in the month's chunk", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    await sealOldMonths();
+    expect(ai.sent).toHaveLength(1);
+    expect(ai.sent[0].kind).toBe("conclusion");
+    expect(ai.sent[0].context.notes).toEqual([]);
+    expect(JSON.stringify(ai.sent[0].payload)).not.toContain("Essay draft");
+    expect(saved().conclusion).toBe("They moved up to teen stage and kept finishing tasks.");
+  });
+
+  it("isn't asked for when nothing stood out", async () => {
+    await signIn();
+    august(false);
+    await settle();
+    october();
+    await sealOldMonths();
+    expect(ai.sent).toHaveLength(0);
+    expect(saved().conclusion).toBeUndefined();
+  });
+
+  it("isn't asked for at adult stage", async () => {
+    await signIn();
+    august();
+    st().setStage("adult", "manual");
+    await settle();
+    october();
+    await sealOldMonths();
+    expect(ai.sent).toHaveLength(0);
+    expect(saved().conclusion).toBeUndefined();
+  });
+
+  it("a demo answer isn't kept", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    ai.reply = { ok: true, result: { conclusion: "Demo answer." }, mock: true };
+    await sealOldMonths();
+    expect(fake.chunks.has("2026-08-1")).toBe(true);
+    expect(saved().conclusion).toBeUndefined();
+  });
+
+  it("if the AI can't answer, sealing waits a few days, then goes ahead without one", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    ai.reply = { ok: false, error: "daily_limit", message: "Today's AI requests are used up." };
+    expect((await sealOldMonths()).skipped).toMatch(/conclusion/);
+    expect(fake.chunks.size).toBe(0);
+    expect(st().tasks).toHaveLength(3);
+    october(5 + CONCLUSION_WAIT_DAYS - 1);
+    expect((await sealOldMonths()).skipped).toMatch(/conclusion/);
+    expect(fake.chunks.size).toBe(0);
+    october(5 + CONCLUSION_WAIT_DAYS);
+    const report = await sealOldMonths();
+    expect(report.saved).toEqual(["2026-08-1"]);
+    expect(saved().conclusion).toBeUndefined();
+    expect(storage.has("mios:conclusion-wait")).toBe(false);
+  });
+
+  it("an answer on a later day is kept", async () => {
+    await signIn();
+    august();
+    await settle();
+    october();
+    ai.reply = { ok: false, error: "unavailable", message: "Couldn't reach MiOS's AI service." };
+    await sealOldMonths();
+    ai.reply = { ok: true, result: { conclusion: "Back on track." }, mock: false };
+    october(6);
+    await sealOldMonths();
+    expect(saved().conclusion).toBe("Back on track.");
   });
 });

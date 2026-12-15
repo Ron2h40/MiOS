@@ -83,9 +83,10 @@ export const toAiTask = (t: Task, byId: ReadonlyMap<string, Task>): AiTask => ({
 const refilling = new Map<AiFeature, Promise<void>>();
 
 /** Call the AI route with the shared context (stage, local time, learned notes). */
-export async function callAi<K extends AiKind>(kind: K, payload: AiRequestMap[K]): Promise<AiResponse<K>> {
+/** `notes: false`: leave out what MiOS has learned (a month's conclusion is written from its numbers only). */
+export async function callAi<K extends AiKind>(kind: K, payload: AiRequestMap[K], opts: { notes?: boolean } = {}): Promise<AiResponse<K>> {
   const stage = useMios.getState().settings.stage;
-  const notes = (useAi.getState().log[0]?.notes ?? []).map(plainNames);
+  const notes = opts.notes === false ? [] : (useAi.getState().log[0]?.notes ?? []).map(plainNames);
   const now = new Date();
   try {
     // Signed in: send the sign-in token, so the server counts this person's allowance.

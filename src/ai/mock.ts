@@ -189,6 +189,9 @@ export const mockResult = <K extends AiKind>(call: AiCall<K>): AiResultMap[K] =>
           : "I can help with anything about using MiOS: pages, tasks, stages, calendars, resources and settings. What would you like to know?";
       return { answer: `${answer} (Demo answer: with an API key, I answer in my own words.)` } as AiResultMap[K];
     }
+    case "conclusion":
+      // Never saved: a month's conclusion is only kept when the AI wrote it.
+      return { conclusion: "Demo answer." } as AiResultMap[K];
     case "progress": {
       const note = factsNote((call as AiCall<"progress">).payload);
       return { ...note, tip: `${note.tip} (Demo answer, written from your numbers without AI.)` } as AiResultMap[K];

@@ -5,7 +5,7 @@
  * plain data only. The OS core in `src/core` never imports from here: MiOS
  * must keep working with AI turned off.
  */
-import type { ISODateTime, Priority, ProcessState, ProgressNote, ProgressNumbers, ProtectedBlock, ResearchSource, Stage, TaskModeId } from "@/core";
+import type { ConclusionNumbers, ISODateTime, Priority, ProcessState, ProgressNote, ProgressNumbers, ProtectedBlock, ResearchSource, Stage, TaskModeId } from "@/core";
 
 /** The P0 AI features. Each one follows the stage rules in `STAGE_POLICY`. */
 export type AiFeature = "priority" | "schedule" | "interrupt" | "estimate";
@@ -166,6 +166,17 @@ export type ProgressRequest = ProgressNumbers;
 export type ProgressResult = ProgressNote;
 
 /**
+ * History in chunks: one or two sentences on a sealed month that stood out,
+ * saved in its chunk for MiOS's own reading of history (not shown for now).
+ * From the month's numbers and moments only: no task text, no medicine names,
+ * no learned notes.
+ */
+export type ConclusionRequest = ConclusionNumbers;
+export interface ConclusionResult {
+  conclusion: string;
+}
+
+/**
  * The in-app guide: answers questions about using MiOS. It gets the open page
  * and the conversation so far, never the user's tasks, logs or medicines.
  */
@@ -228,6 +239,7 @@ export interface AiRequestMap {
   review: ReviewRequest;
   progress: ProgressRequest;
   guide: GuideRequest;
+  conclusion: ConclusionRequest;
 }
 export interface AiResultMap {
   priority: PriorityResult;
@@ -242,6 +254,7 @@ export interface AiResultMap {
   review: ReviewResult;
   progress: ProgressResult;
   guide: GuideResult;
+  conclusion: ConclusionResult;
 }
 export type AiKind = keyof AiRequestMap;
 export const AI_KINDS: readonly AiKind[] = [
@@ -257,6 +270,7 @@ export const AI_KINDS: readonly AiKind[] = [
   "review",
   "progress",
   "guide",
+  "conclusion",
 ];
 
 export interface AiCall<K extends AiKind = AiKind> {

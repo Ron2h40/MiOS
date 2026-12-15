@@ -158,6 +158,12 @@ export interface PeriodSummary {
   /** On-time scheduled doses in a row, running into the next period. */
   doseRun: number;
   moments: Moment[];
+  /**
+   * One or two sentences on what the numbers alone don't say, written by the
+   * AI from the numbers when the month was sealed, and only when it stood
+   * out (see needsConclusion). For MiOS's own reading of history.
+   */
+  conclusion?: string;
 }
 
 export interface SummaryInput {
@@ -687,4 +693,75 @@ export const needsConclusion = (s: PeriodSummary, previous?: PeriodSummary): boo
     .map((h) => (now[h] === null || then[h] === null ? 0 : now[h]! - then[h]!))
     .filter((d) => Math.abs(d) >= CONCLUSION_POINTS);
   return moves.length >= 2 || (moves.some((d) => d > 0) && moves.some((d) => d < 0));
+};
+
+/** Moments sent with a month's numbers, at most. */
+const CONCLUSION_MOMENTS = 30;
+
+/**
+ * What the AI is given to write a month's conclusion: numbers, dates and
+ * moments only. Summaries never hold task text or medicine names, and this
+ * passes on only counts, percentages and dates.
+ */
+export interface ConclusionNumbers {
+  /** "YYYY-MM". */
+  month: string;
+  activeDays: number;
+  totals: {
+    tasksDone: number;
+    runningMinutes: Record<TaskModeId, number>;
+    decisions: number;
+    ownDecisions: number;
+    aiUses: number;
+    aiSuggestions: number;
+    aiOverridden: number;
+    thinkFirstQuestions: number;
+    thinkFirstAnswered: number;
+    guesses: number;
+    guessesWithin20Pct: number;
+    deadlineTasks: number;
+    onTime: number;
+    dosesOnTime: number;
+    dosesLate: number;
+    dosesDismissed: number;
+    sleepHours: number;
+  };
+  /** Percentages (null: too little to count). */
+  habits: Record<HabitId, number | null>;
+  /** The month before's, when there is one. */
+  previousHabits: Record<HabitId, number | null> | null;
+  /** Days in a row at the month's end, and the longest so far. */
+  streak: { days: number; longest: number };
+  moments: Moment[];
+}
+
+export const conclusionNumbers = (month: string, s: PeriodSummary, previous?: PeriodSummary): ConclusionNumbers => {
+  const n = s.totals;
+  return {
+    month,
+    activeDays: Object.values(s.days).filter((d) => d.events > 0).length,
+    totals: {
+      tasksDone: n.tasksDone,
+      runningMinutes: Object.fromEntries(Object.entries(n.running).map(([m, v]) => [m, Math.round(v)])) as Record<TaskModeId, number>,
+      decisions: n.decisions,
+      ownDecisions: n.ownDecisions,
+      aiUses: n.aiUses,
+      aiSuggestions: n.suggestions,
+      aiOverridden: n.overridden,
+      thinkFirstQuestions: n.popups,
+      thinkFirstAnswered: n.popupsAnswered,
+      guesses: n.guesses,
+      guessesWithin20Pct: n.closeGuesses,
+      deadlineTasks: n.deadlineDone,
+      onTime: n.onTime,
+      dosesOnTime: n.medOnTime,
+      dosesLate: n.medLate,
+      dosesDismissed: n.medDismissed,
+      sleepHours: Math.round(n.sleepHours * 10) / 10,
+    },
+    habits: habitRates(s),
+    previousHabits: previous ? habitRates(previous) : null,
+    streak: { days: s.streak.current, longest: s.streak.longest },
+    moments: s.moments.slice(0, CONCLUSION_MOMENTS),
+  };
 };

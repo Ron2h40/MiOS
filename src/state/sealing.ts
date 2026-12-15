@@ -2,11 +2,15 @@
 
 import {
   buildChunk,
+  conclusionNumbers,
   dayKey,
   isEmptyDetails,
   lateSummary,
+  mergeSummaries,
+  monthKey,
   monthSpan,
   monthsToSeal,
+  needsConclusion,
   notIn,
   sealableMonth,
   sealCutoff,
@@ -19,6 +23,7 @@ import {
   type TaskModeId,
 } from "@/core";
 import { backupBeforeBigChange, useAccount } from "./account";
+import { callAi } from "./ai";
 import { deleteDeviceStore, deviceHeads, listStoredHeads, ownerNow, readStoredChunk, saveSealedChunk } from "./chunkStore";
 import { useMios } from "./store";
 
@@ -138,7 +143,14 @@ const run = async (now: number): Promise<SealReport> => {
       let covered = stored;
       if (!isEmptyDetails(fresh)) {
         const seq = Math.max(0, ...mine.map((h) => h.seq)) + 1;
-        const chunk = buildChunk(month, seq, fresh, summaryFor(month, fresh, heads, seq > 1));
+        let summary = summaryFor(month, fresh, heads, seq > 1);
+        // A month's conclusion is written once, with its first chunk (chunks can't change afterwards).
+        if (seq === 1) {
+          const written = await withConclusion(month, summary, heads, now);
+          if (written === "wait") return markDone({ ...report, skipped: `Waiting to write ${month}'s conclusion.` }, now);
+          summary = written;
+        }
+        const chunk = buildChunk(month, seq, fresh, summary);
         try {
           await saveSealedChunk(chunk, owner);
         } catch (e) {
@@ -165,6 +177,58 @@ const run = async (now: number): Promise<SealReport> => {
     }
   }
   return markDone(report, now);
+};
+
+/** Days to keep trying for a month's conclusion (AI unreachable, today's allowance used) before sealing it without one. */
+export const CONCLUSION_WAIT_DAYS = 3;
+const WAIT_KEY = "mios:conclusion-wait";
+
+const waits = (): Record<string, number> => {
+  try {
+    return JSON.parse(localStorage.getItem(WAIT_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+
+const setWait = (month: string, since: number | null) => {
+  const all = waits();
+  if (since === null) delete all[month];
+  else all[month] = since;
+  try {
+    if (Object.keys(all).length) localStorage.setItem(WAIT_KEY, JSON.stringify(all));
+    else localStorage.removeItem(WAIT_KEY);
+  } catch {
+    // ignore: at worst it waits again.
+  }
+};
+
+/**
+ * The month's summary with its AI conclusion, when it stood out (child and
+ * teen stage only). The AI gets the numbers and moments only. "wait": the AI
+ * couldn't answer; sealing waits (this month and later ones, whose summaries
+ * carry on from it) and tries again the next day, for a few days.
+ */
+const withConclusion = async (month: string, s: PeriodSummary, heads: readonly ChunkHead[], now: number): Promise<PeriodSummary | "wait"> => {
+  if (useMios.getState().settings.stage === "adult") return s;
+  const before = monthKey(monthSpan(month).from - 1);
+  const prior = heads.filter((h) => h.month === before).sort((a, b) => a.seq - b.seq);
+  const previous = prior.length ? prior.map((h) => h.summary).reduce(mergeSummaries) : undefined;
+  if (!needsConclusion(s, previous)) return s;
+  const r = await callAi("conclusion", conclusionNumbers(month, s, previous), { notes: false });
+  if (r.ok) {
+    setWait(month, null);
+    // A demo answer isn't kept.
+    return r.mock ? s : { ...s, conclusion: r.result.conclusion };
+  }
+  if (r.error === "bad_request") return s;
+  const since = waits()[month] ?? now;
+  if (now - since < CONCLUSION_WAIT_DAYS * 86_400_000) {
+    setWait(month, since);
+    return "wait";
+  }
+  setWait(month, null);
+  return s;
 };
 
 const markDone = (report: SealReport, now: number): SealReport => {
