@@ -13,6 +13,8 @@ import {
   factsNote,
   filterTimeline,
   finishedTasks,
+  NAME_SEARCH_DAYS,
+  unnamedTaskTimes,
   progressNumbers,
   recentEvents,
   runningNow,
@@ -483,10 +485,24 @@ function Timeline({
     () => withMonths({ events: baseEvents, tasks: baseTasks, medLogs: baseMedLogs }, opened.details),
     [baseEvents, baseTasks, baseMedLogs, opened.details],
   );
-  const look = useMemo(() => taskLookup(tasks, archive, events), [tasks, archive, events]);
+  const pageLook = useMemo(() => taskLookup(tasks, archive, events), [tasks, archive, events]);
+  const searching = query.trim().length > 0;
+  // A task named here may have been sealed with another month: open the sealed months near it for its name.
+  const unnamed = opened.loading
+    ? []
+    : unnamedTaskTimes(events, pageLook, searching ? -Infinity : addLocalDays(until, -days), searching ? Infinity : until);
+  const named = useMonthDetails([
+    ...new Set(unnamed.flatMap((t) => sealedIn(heads, addLocalDays(t, -NAME_SEARCH_DAYS), addLocalDays(t, NAME_SEARCH_DAYS)))),
+  ]);
+  const look = useMemo(
+    () =>
+      named.details.length
+        ? taskLookup(withMonths({ events, tasks, medLogs: [] }, named.details).tasks, archive, events)
+        : pageLook,
+    [named.details, pageLook, events, tasks, archive],
+  );
   const firstSealed = heads?.length ? monthSpan(heads[0].month).from : null;
   const all = useMemo(() => timeline({ events, entries, items: ITEMS, medLogs, meds, look }), [events, entries, medLogs, meds, look]);
-  const searching = query.trim().length > 0;
   const shown = useMemo(() => {
     const matched = filterTimeline(all, kind, query);
     if (searching) return matched.slice(0, 300);

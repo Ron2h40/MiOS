@@ -242,3 +242,23 @@ describe("progress note numbers", () => {
     expect(factsNote(empty).headline).toBe("Not much to go on yet.");
   });
 });
+
+describe("task names after sealing", () => {
+  it("notices a task on the page it can't name, and only on the page", async () => {
+    const { unnamedTaskTimes } = await import("@/core");
+    const known = makeTask({ id: "known" });
+    const events = [
+      ev("time_guess", at(20, 9), { taskId: "known", minutes: 10 }),
+      ev("time_guess", at(10, 9), { taskId: "sealed", minutes: 10 }),
+      ev("repeat_replaced", at(21, 9), { taskId: "gone", byTaskId: "known" }),
+    ];
+    const look = taskLookup([known], [], events);
+    expect(unnamedTaskTimes(events, look, ms(18, 0), ms(25, 0))).toEqual([]);
+    expect(unnamedTaskTimes(events, look, ms(8, 0), ms(25, 0))).toEqual([ms(10, 9)]);
+    // Once the sealed task is found, it's named.
+    const found = taskLookup([known, makeTask({ id: "sealed", title: "Tax form" })], [], events);
+    expect(unnamedTaskTimes(events, found, ms(8, 0), ms(25, 0))).toEqual([]);
+    const items = timeline({ events, entries: [], items: ITEMS, medLogs: [], meds: [], look: found });
+    expect(items.some((i) => i.text.includes("“Tax form”"))).toBe(true);
+  });
+});

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { guessAccuracy, type Task } from "@/core";
+import type { Task } from "@/core";
 import type { EstimateResult } from "@/ai/types";
 import { useStage } from "@/state/hooks";
 import { callAi, toAiTask } from "@/state/ai";
 import { useMios } from "@/state/store";
+import { timedExamples } from "@/state/timedExamples";
 import { formatMinutes } from "@/ui/format";
 import { AiCard, AiHelpButton, type AiStatus } from "./AiHelp";
 import s from "./ai.module.css";
@@ -27,9 +28,7 @@ export function EstimateAssist({ task, guess }: { task: Task; guess: number | un
   const run = async () => {
     setStatus({ state: "loading" });
     const byId = new Map(tasks.map((t) => [t.id, t]));
-    const history = guessAccuracy(tasks)
-      .samples.slice(-8)
-      .map((x) => ({ title: x.title, estimate: x.estimate, actual: Math.round(x.actual) }));
+    const history = (await timedExamples(tasks)).map((x) => ({ title: x.title, estimate: x.estimate, actual: Math.round(x.actual) }));
     const r = await callAi("estimate", { task: { ...toAiTask(task, byId), estimateMinutes: guess }, history });
     setStatus(r.ok ? { state: "done", result: r.result } : { state: "error", error: r.error });
   };

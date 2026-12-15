@@ -69,6 +69,21 @@ export const taskLookup = (tasks: readonly Task[], archive: readonly ArchivedTas
   };
 };
 
+/**
+ * When events from `from` to `to` name a task `look` can't find. A finished
+ * task leaves with its month when that month is sealed, while its other
+ * events (added earlier, time fixed later) may sit in other months.
+ */
+export const unnamedTaskTimes = (events: readonly MiosEvent[], look: TaskLookup, from: number, to: number): number[] =>
+  events.flatMap((e) => {
+    if (!("taskId" in e) || e.type === "repeat_replaced") return [];
+    const t = Date.parse(e.at);
+    return t >= from && t < to && look.title(e.taskId) === undefined ? [t] : [];
+  });
+
+/** How far around such an event sealed months are opened to find the task's name. */
+export const NAME_SEARCH_DAYS = 92;
+
 // ---------------------------------------------------------------------------
 // Time on tasks
 // ---------------------------------------------------------------------------

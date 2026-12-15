@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildChunk, summarize, type MonthChunk } from "@/core";
+import { makeTask } from "../../core/__tests__/fixtures";
 
 /** A fake account: sealed months by uid, and counts of reads. */
 const fake = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ vi.mock("../account", async () => {
 });
 
 const { loadChunk, loadHeads, saveSealedChunk, useChunks } = await import("../chunkStore");
+const { timedExamples } = await import("../timedExamples");
 
 const signIn = (uid: string) => account.store.setState({ status: "signed-in", account: { uid, verified: true } });
 const emptyMonth = (month: string, seq = 1) => {
@@ -103,3 +105,41 @@ describe("sealed months in the account", () => {
   });
 });
 
+
+describe("AI estimate examples", () => {
+  const timed = (id: string, completedAt: string) =>
+    makeTask({ id, title: id, state: "done", estimateMinutes: 10, actualMinutes: 12, completedAt });
+  const monthWith = (month: string, tasks: ReturnType<typeof timed>[]) => {
+    const empty = emptyMonth(month);
+    return { ...empty, details: { ...empty.details, tasks } };
+  };
+
+  it("fills in from the latest sealed months when the recent part has too few", async () => {
+    signIn("u1");
+    await saveSealedChunk(monthWith("2026-08", [timed("aug1", "2026-08-03T10:00:00Z"), timed("aug2", "2026-08-04T10:00:00Z")]));
+    await saveSealedChunk(monthWith("2026-09", [timed("sep1", "2026-09-03T10:00:00Z")]));
+    useChunks.setState({ owner: null, heads: null, listed: false, details: {} });
+    const recent = [timed("nov1", "2026-11-03T10:00:00Z"), timed("nov2", "2026-11-04T10:00:00Z")];
+    const got = await timedExamples(recent, 4);
+    expect(got.map((x) => x.taskId)).toEqual(["aug2", "sep1", "nov1", "nov2"]);
+  });
+
+  it("reads no sealed month when the recent part has enough", async () => {
+    signIn("u1");
+    await saveSealedChunk(monthWith("2026-09", [timed("sep1", "2026-09-03T10:00:00Z")]));
+    useChunks.setState({ owner: null, heads: null, listed: false, details: {} });
+    fake.reads = 0;
+    const got = await timedExamples([timed("nov1", "2026-11-03T10:00:00Z"), timed("nov2", "2026-11-04T10:00:00Z")], 2);
+    expect(got.map((x) => x.taskId)).toEqual(["nov1", "nov2"]);
+    expect(fake.reads).toBe(0);
+  });
+
+  it("uses the recent ones when a sealed month can't be read", async () => {
+    signIn("u1");
+    await saveSealedChunk(monthWith("2026-09", [timed("sep1", "2026-09-03T10:00:00Z")]));
+    useChunks.setState({ owner: null, heads: null, listed: false, details: {} });
+    fake.chunks.get("u1")!.get("2026-09-1")!.details = undefined as never;
+    const got = await timedExamples([timed("nov1", "2026-11-03T10:00:00Z")], 4);
+    expect(got.map((x) => x.taskId)).toEqual(["nov1"]);
+  });
+});

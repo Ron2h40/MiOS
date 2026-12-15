@@ -219,11 +219,30 @@ export const listStoredHeads = async (owner: string): Promise<ChunkHead[]> => {
   return heads;
 };
 
+const reading = new Map<string, Promise<void>>();
+
 /** Read one sealed month's details (once). */
-export const loadChunk = async (id: string): Promise<void> => {
-  const { owner, details, loading } = useChunks.getState();
-  if (!owner || details[id] || loading[id]) return;
-  useChunks.setState({ loading: { ...loading, [id]: true } });
+export const loadChunk = (id: string): Promise<void> => {
+  const { owner, details } = useChunks.getState();
+  if (!owner || details[id]) return Promise.resolve();
+  const key = `${owner}/${id}`;
+  let p = reading.get(key);
+  if (!p) {
+    p = readOnce(owner, id).finally(() => reading.delete(key));
+    reading.set(key, p);
+  }
+  return p;
+};
+
+/** The details of the sealed months `ids`, reading any not loaded yet (those that can't be read are left out). */
+export const sealedDetails = async (ids: readonly string[]): Promise<MonthDetails[]> => {
+  await Promise.all(ids.map(loadChunk));
+  const { details } = useChunks.getState();
+  return ids.flatMap((id) => (details[id] ? [details[id]] : []));
+};
+
+const readOnce = async (owner: string, id: string): Promise<void> => {
+  useChunks.setState((s) => ({ loading: { ...s.loading, [id]: true } }));
   try {
     const d = owner === "device" ? await device.details(id) : await readChunk(owner, id);
     if (useChunks.getState().owner === owner) useChunks.setState((s) => ({ details: { ...s.details, [id]: d } }));
