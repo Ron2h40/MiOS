@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePhoneUi } from "@/features/phone/phoneUi";
 import { isDemo, leaveDemo } from "@/state/demo";
 import type { DemoView, Spot } from "./steps";
@@ -18,20 +18,45 @@ const SPOT = "data-demo-spot";
 const SPOT_TRIES = 60;
 const SPOT_EVERY_MS = 150;
 
+/** On screen: pages kept in the background (hidden) don't count. */
+const shown = (el: Element) => el.getClientRects().length > 0;
+
 const find = (spot: Spot): Element | null => {
   if ("css" in spot) {
-    const el = document.querySelector(spot.css);
-    return spot.parent ? (el?.parentElement ?? null) : el;
+    const el = [...document.querySelectorAll(spot.css)].find(shown);
+    return spot.parent ? (el?.parentElement ?? null) : (el ?? null);
   }
   // The smallest element showing the text, then its closest wrapper.
   const all = [...document.querySelectorAll("h2, h3, strong, span, button, a, p")].filter(
-    (el) => !!el.textContent?.includes(spot.text) && (el as HTMLElement).offsetParent !== null,
+    (el) => !!el.textContent?.includes(spot.text) && shown(el),
   );
   const el = all.sort((a, b) => (a.textContent?.length ?? 0) - (b.textContent?.length ?? 0))[0];
   return el ? (spot.closest ? (el.closest(spot.closest) ?? el) : el) : null;
 };
 
 const clearSpot = () => document.querySelectorAll(`[${SPOT}]`).forEach((el) => el.removeAttribute(SPOT));
+
+// One step at a time for the whole frame: a page that mounts after a move finishes the step.
+let wanted: DemoView | null = null;
+let tries: number | undefined;
+
+const point = (view: DemoView) => {
+  window.clearInterval(tries);
+  clearSpot();
+  const ui = usePhoneUi.getState();
+  if (view.tab) usePhoneUi.setState({ window: null });
+  if (view.filter) ui.showOnSchedule(view.filter);
+  else if (view.tab) ui.setTab(view.tab);
+  if (!view.spot) return;
+  let n = 0;
+  tries = window.setInterval(() => {
+    const el = find(view.spot!);
+    if (el || ++n >= SPOT_TRIES) window.clearInterval(tries);
+    if (!el) return;
+    el.setAttribute(SPOT, "");
+    el.scrollIntoView({ block: "center" });
+  }, SPOT_EVERY_MS);
+};
 
 /**
  * Mounted in every MiOS page; does nothing outside the demo. Inside the demo's
@@ -42,26 +67,6 @@ export function DemoBridge() {
   const router = useRouter();
   const pathname = usePathname();
   const [demo, setDemo] = useState<"no" | "framed" | "tab">("no");
-  const wanted = useRef<DemoView | null>(null);
-  const tries = useRef<number | undefined>(undefined);
-
-  const point = (view: DemoView) => {
-    window.clearInterval(tries.current);
-    clearSpot();
-    const ui = usePhoneUi.getState();
-    if (view.tab) usePhoneUi.setState({ window: null });
-    if (view.filter) ui.showOnSchedule(view.filter);
-    else if (view.tab) ui.setTab(view.tab);
-    if (!view.spot) return;
-    let n = 0;
-    tries.current = window.setInterval(() => {
-      const el = find(view.spot!);
-      if (el || ++n >= SPOT_TRIES) window.clearInterval(tries.current);
-      if (!el) return;
-      el.setAttribute(SPOT, "");
-      el.scrollIntoView({ block: "center" });
-    }, SPOT_EVERY_MS);
-  };
 
   useEffect(() => {
     if (!isDemo()) return;
@@ -69,23 +74,23 @@ export function DemoBridge() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- known only in the browser
     setDemo(framed ? "framed" : "tab");
     if (!framed) return;
-    window.__miosDemo = {
-      show(view) {
-        wanted.current = view;
+    const mine = {
+      show(view: DemoView) {
+        wanted = view;
         if (window.location.pathname !== view.path) router.push(view.path);
         else point(view);
       },
     };
+    window.__miosDemo = mine;
     return () => {
-      delete window.__miosDemo;
-      window.clearInterval(tries.current);
+      // A page going to the background mustn't take the bridge from the one now showing.
+      if (window.__miosDemo === mine) delete window.__miosDemo;
     };
   }, [router]);
 
-  // After moving to the step's page, finish the step there.
+  // After moving to the step's page (or this page showing again), finish the step there.
   useEffect(() => {
-    const view = wanted.current;
-    if (view && view.path === pathname) point(view);
+    if (wanted && wanted.path === pathname && window.location.pathname === pathname) point(wanted);
   }, [pathname]);
 
   if (demo !== "tab") return null;

@@ -16,19 +16,16 @@ export interface DemoStep extends DemoView {
   title: string;
   /** One or two lines: what to show and say. */
   say: string;
-  /** The layout this step is about; without one, the current layout stays. */
-  device?: "phone" | "computer";
 }
 
-/** The demo's order. Change it here. */
-export const DEMO_STEPS: DemoStep[] = [
-  {
-    title: "Welcome to MiOS",
-    say: "MiOS runs your day like an operating system: tasks have states, you set the order, and a referee guards your time. AI helps at first and steps back as you get better at planning.",
-    device: "phone",
-    path: "/m/general",
-    tab: "home",
-  },
+export type DemoDevice = "phone" | "computer";
+
+const WELCOME =
+  "MiOS runs your day like an operating system: tasks have states, you set the order, and a referee guards your time. AI helps at first and steps back as you get better at planning.";
+
+/** The walkthrough of the phone layout, in order. Change it here. */
+const PHONE_STEPS: DemoStep[] = [
+  { title: "Welcome to MiOS", say: WELCOME, path: "/m/general", tab: "home" },
   {
     title: "What's running now",
     say: "The task you're on, with its timer and steps. Tap Done when it's finished, or Pause: paused time isn't counted.",
@@ -135,16 +132,127 @@ export const DEMO_STEPS: DemoStep[] = [
     tab: "home",
     spot: { css: '[aria-label="Open MiOS help"]' },
   },
+];
+
+/** The walkthrough of the computer layout, in order. Change it here. */
+const COMPUTER_STEPS: DemoStep[] = [
+  { title: "Welcome to MiOS", say: WELCOME, path: "/m/general" },
   {
-    title: "On a computer",
-    say: "The same MiOS with everything on one screen: Running, the queue, Blocked, AI buttons and resources. Calendar setup and research live here.",
-    device: "computer",
+    title: "What's running now",
+    say: "The task you're on, with its timer. Done when it's finished, Pause to stop the clock. The running cap (2 here) keeps you from juggling too much.",
     path: "/m/general",
+    spot: { text: "The referee holds the rest.", closest: "section" },
+  },
+  {
+    title: "A medicine reminder",
+    say: "Daily medicines show a note when they're due: Log, Taken earlier, or Dismiss. MiOS keeps the habit, and never sends medicine names to the AI.",
+    path: "/m/general",
+    spot: { css: '[aria-label="Medicines today"]' },
+  },
+  {
+    title: "Focus, Energy, Hydration",
+    say: "Sleep, food, drinks and medicine move these through the day; running tasks drain them. Log something in one click.",
+    path: "/m/general",
+    spot: { css: '[aria-label="Resources"]' },
+  },
+  {
+    title: "Deadlocks",
+    say: "These two tasks wait on each other, so neither can start. MiOS shows the loop; you choose which link to break.",
+    path: "/m/general",
+    spot: { text: "These tasks wait on each other", closest: "section" },
+  },
+  {
+    title: "Waiting too long",
+    say: "A task untouched for two weeks gets flagged, with buttons for what it needs: start it, move it to the top, or remind me in a few days.",
+    path: "/m/general",
+    spot: { text: "untouched for", closest: "section" },
+  },
+  {
+    title: "Your queue, your order",
+    say: "Two Ready lists: with a deadline and without. Move a task to the top in one click, or sort by priority and deadline. MiOS never reorders on its own.",
+    path: "/m/general",
+    spot: { css: '[aria-labelledby="ready-queue"]' },
+  },
+  {
+    title: "AI help that steps back",
+    say: "At child stage, AI suggests an order or drafts today's schedule, and you decide. At teen stage it asks you to think first; at adult stage it's gone. (The demo gives built-in demo answers.)",
+    path: "/m/general",
+    spot: { text: "Suggest an order" },
+  },
+  {
+    title: "Blocked",
+    say: "Tasks waiting on another task, a person or an event. When what they wait on is done, they wake up into Ready by themselves.",
+    path: "/m/general",
+    spot: { text: "Waiting on a task, a person or an event.", closest: "section" },
+  },
+  {
+    title: "Add a task: guess first",
+    say: "Every task starts with your own guess of how long it takes. MiOS compares it with the real time, so your guesses get better.",
+    path: "/m/general",
+    spot: { text: "You set the priority. MiOS keeps the rules.", closest: "section" },
+  },
+  {
+    title: "Free time today",
+    say: "The gaps between calendar items, planned tasks and protected time, so you can see where a new task fits.",
+    path: "/m/general",
+    spot: { text: "Free time today", closest: "section" },
+  },
+  {
+    title: "Modes",
+    say: "Work, Daily life and Chores each show only their tasks. General shows everything in one place.",
+    path: "/m/general",
+    spot: { css: '[aria-label="Modes"]' },
   },
   {
     title: "Focus view",
     say: "One task, its steps and its timer, and nothing else.",
-    device: "computer",
     path: "/focus",
   },
+  {
+    title: "Calendar",
+    say: "Your calendars and MiOS's tasks together. Bring in Google Calendar or a calendar file; each morning MiOS asks which items are tasks and which are busy time.",
+    path: "/calendar",
+    spot: { text: "Next 7 days", closest: "section" },
+  },
+  {
+    title: "Resources",
+    say: "Focus, Energy and Hydration through the day, with what moved them. Presets for coffee, meals, sleep and common medicines, each with its source.",
+    path: "/resources",
+  },
+  {
+    title: "Progress and stages",
+    say: "Child, teen, adult. The gate shows what's left before AI steps back: here 3 of 4 are met. Streaks and stats cards live here too.",
+    path: "/progress",
+    spot: { text: "Road to Teen", closest: "section" },
+  },
+  {
+    title: "Stats drops",
+    say: "Wrapped-style cards with your real numbers: each week, each month and at milestones. Offered, never forced.",
+    path: "/m/general",
+    spot: { css: '[aria-label="Stats drop ready"]' },
+  },
+  {
+    title: "History",
+    say: "Finished tasks with your guess next to the real time. Forgot to click finish? Fix the time here. Deleted tasks can be brought back for 30 days.",
+    path: "/history",
+  },
+  {
+    title: "Activity",
+    say: "Your days and weeks: time on tasks, your own thinking versus AI, sleep and medicine, and the full timeline.",
+    path: "/activity",
+  },
+  {
+    title: "Settings",
+    say: "The running cap, protected time like sleep, calendars, and your data: export, import, or erase it.",
+    path: "/settings",
+    spot: { text: "Limits that keep your day sane.", closest: "section" },
+  },
+  {
+    title: "Help, any time",
+    say: "Ask how anything in MiOS works. The helper knows MiOS and the page you're on, never your data.",
+    path: "/m/general",
+    spot: { css: '[aria-label="Open MiOS help"]' },
+  },
 ];
+
+export const DEMO_STEPS: Record<DemoDevice, DemoStep[]> = { phone: PHONE_STEPS, computer: COMPUTER_STEPS };
