@@ -6,10 +6,12 @@ import { clearDemoData, isDemo, leaveDemo } from "@/state/demo";
 import { DEMO_STEPS, type DemoDevice } from "./steps";
 import s from "./demo.module.css";
 
-const SIZE: Record<DemoDevice, { w: number; h: number }> = {
-  phone: { w: 390, h: 844 },
-  computer: { w: 1280, h: 800 },
-};
+/** The phone's screen, in CSS pixels; it grows or shrinks to fit, keeping its shape. */
+const PHONE = { w: 390, h: 844 };
+/** Narrower than this, the computer layout is drawn at this width and scaled down, so it stays the computer layout. */
+const COMPUTER_MIN_W = 1024;
+/** Space around the screen. */
+const GAP = 16;
 const stepKey = (d: DemoDevice) => `mios-demo:step:${d}`;
 const START = "/m/general?demo=1";
 const BRIDGE_WAIT_MS = 15_000;
@@ -120,7 +122,7 @@ function useDemo(device: DemoDevice) {
   }, [frameOn]);
 
   const iframe = (style?: CSSProperties) =>
-    frameOn && <iframe key={load} ref={frame} src={START} title="MiOS demo" className={s.frame} style={style} />;
+    frameOn && <iframe key={load} ref={frame} src={START} title="MiOS demo engine" className={s.frame} style={style} />;
 
   return { steps, step: at, current, go, reset, iframe };
 }
@@ -130,8 +132,7 @@ function ComputerDemo() {
   const { steps, step, current, go, reset, iframe } = useDemo(device);
   const stage = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
-  const scale = useFit(stage, device);
-  const { w, h } = SIZE[device];
+  const { w, h, scale } = useFit(stage, device);
 
   return (
     <div className={s.page}>
@@ -143,7 +144,7 @@ function ComputerDemo() {
 
       <aside className={s.panel} aria-label="Demo steps" ref={panel}>
         <header className={s.panelHead}>
-          <strong>MiOS demo</strong>
+          <strong>MiOS demo engine</strong>
           <div className={s.switch} role="group" aria-label="Layout">
             {(["computer", "phone"] as const).map((d) => (
               <button key={d} type="button" aria-pressed={device === d} onClick={() => setDevice(d)}>
@@ -245,7 +246,7 @@ function PhoneDemo() {
         </button>
         <button type="button" className={s.barTitle} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           <span>
-            Demo · {step + 1} of {steps.length} · tap for notes
+            MiOS demo engine · {step + 1} of {steps.length}
           </span>
           <strong>{current.title}</strong>
         </button>
@@ -277,21 +278,32 @@ function StepList({ steps, step, go }: { steps: { title: string }[]; step: numbe
   );
 }
 
-/** The scale that fits the device in the space there is. */
-function useFit(stage: RefObject<HTMLDivElement | null>, device: DemoDevice): number {
-  const [scale, setScale] = useState(1);
+/**
+ * The screen's size and scale for the space there is. The computer layout
+ * fills it (drawn wider and scaled down only when the space is narrow); the
+ * phone keeps its shape and grows or shrinks to fit.
+ */
+function useFit(stage: RefObject<HTMLDivElement | null>, device: DemoDevice): { w: number; h: number; scale: number } {
+  const [fit, setFit] = useState({ w: PHONE.w, h: PHONE.h, scale: 1 });
   useLayoutEffect(() => {
     const el = stage.current;
     if (!el) return;
-    const fit = () => {
-      const { w, h } = SIZE[device];
+    const measure = () => {
       const r = el.getBoundingClientRect();
-      setScale(Math.max(0.1, Math.min(1, (r.width - 32) / w, (r.height - 32) / h)));
+      const W = Math.max(1, r.width - 2 * GAP);
+      const H = Math.max(1, r.height - 2 * GAP);
+      if (device === "phone") {
+        setFit({ ...PHONE, scale: Math.min(W / PHONE.w, H / PHONE.h) });
+      } else {
+        const w = Math.max(W, COMPUTER_MIN_W);
+        const scale = W / w;
+        setFit({ w, h: H / scale, scale });
+      }
     };
-    fit();
-    const ro = new ResizeObserver(fit);
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [stage, device]);
-  return scale;
+  return fit;
 }

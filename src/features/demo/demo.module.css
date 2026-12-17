@@ -1,13 +1,13 @@
-/* The demo page: the device on the left, the step card on the right. */
+/* The MiOS demo engine on a computer: the screen fills the left, the step card on the right. In MiOS's own colours. */
 
 .page {
   position: fixed;
   inset: 0;
   display: grid;
   grid-template-columns: 1fr 360px;
-  background: #1c1c1e;
-  color: #f2f2f7;
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
 }
 
 .stage {
@@ -21,16 +21,17 @@
 .device {
   position: relative;
   overflow: hidden;
-  background: #000;
-  box-shadow: 0 0 0 2px #3a3a3c, 0 24px 60px rgb(0 0 0 / 0.5);
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--separator), var(--shadow-pop);
 }
 
 .device[data-device="phone"] {
-  border-radius: 36px;
+  border-radius: 40px;
+  box-shadow: 0 0 0 6px #1c1c1e, 0 0 0 7px var(--separator), var(--shadow-pop);
 }
 
 .device[data-device="computer"] {
-  border-radius: 10px;
+  border-radius: var(--radius);
 }
 
 .frame {
@@ -39,7 +40,7 @@
   left: 0;
   border: 0;
   transform-origin: top left;
-  background: #fff;
+  background: var(--bg);
 }
 
 .panel {
@@ -48,7 +49,8 @@
   gap: 16px;
   min-height: 0;
   padding: 20px;
-  background: #2c2c2e;
+  border-left: 1px solid var(--separator);
+  background: var(--bg-elevated);
   overflow: auto;
 }
 
@@ -57,13 +59,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  font-size: var(--text-md);
 }
 
 .switch {
   display: flex;
   padding: 2px;
   border-radius: 9px;
-  background: #3a3a3c;
+  background: var(--fill);
 }
 
 .switch button {
@@ -73,37 +76,39 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 
 .switch button[aria-pressed="true"] {
-  background: #636366;
+  background: var(--bg-elevated);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
 
 .card {
   padding: 16px;
-  border-radius: 14px;
-  background: #1c1c1e;
+  border-radius: var(--radius);
+  background: var(--bg);
 }
 
 .count {
   margin: 0;
-  color: #ff9f0a;
-  font-size: 13px;
+  color: var(--accent);
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 
 .title {
   margin: 6px 0 8px;
-  font-size: 22px;
+  font-size: var(--text-xl);
   line-height: 1.2;
 }
 
 .say {
   margin: 0;
-  color: #d1d1d6;
-  font-size: 15px;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
   line-height: 1.45;
 }
 
@@ -129,12 +134,12 @@
 }
 
 .back {
-  background: #3a3a3c;
-  color: inherit;
+  background: var(--fill-strong);
+  color: var(--text);
 }
 
 .next {
-  background: #0a84ff;
+  background: var(--accent);
   color: #fff;
 }
 
@@ -153,23 +158,32 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: #aeaeb2;
+  color: var(--text-secondary);
   font: inherit;
   font-size: 14px;
   text-align: left;
   cursor: pointer;
 }
 
+.list button:hover {
+  background: var(--fill);
+}
+
 .list button span {
   min-width: 1.5em;
-  color: #636366;
+  color: var(--text-tertiary);
 }
 
 .list button[aria-current="step"] {
-  background: #3a3a3c;
-  color: #fff;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.list button[aria-current="step"] span {
+  color: inherit;
 }
 
 .foot {
@@ -190,31 +204,35 @@
 }
 
 .reset {
-  background: #ff9f0a;
-  color: #000;
+  background: var(--fill-strong);
+  color: var(--text);
   font-weight: 600;
 }
 
 .leave {
   background: transparent;
-  color: #aeaeb2;
-  text-decoration: underline;
+  color: var(--accent);
 }
 
 .note {
   flex-basis: 100%;
   margin: 0;
-  color: #8e8e93;
-  font-size: 12px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
 }
 
-/* A small screen: the step card under the device. */
+/* A small screen: the step card under the screen. */
 @media (max-width: 900px) {
   .page {
     position: static;
     grid-template-columns: 1fr;
-    grid-template-rows: 70vh auto;
+    grid-template-rows: 75vh auto;
     min-height: 100dvh;
+  }
+
+  .panel {
+    border-top: 1px solid var(--separator);
+    border-left: 0;
   }
 }
 
@@ -229,7 +247,7 @@
   gap: 10px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: #ff9f0a;
+  background: var(--orange);
   color: #000;
   font-size: 13px;
   transform: translateX(-50%);
@@ -262,8 +280,9 @@
   inset: 0;
   display: grid;
   grid-template-rows: 1fr auto;
-  background: #000;
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
 }
 
 .phoneFrame {
@@ -282,23 +301,23 @@
   align-items: center;
   gap: 6px;
   padding: 6px 8px calc(env(safe-area-inset-bottom, 0px) + 6px);
-  background: #1c1c1e;
-  color: #f2f2f7;
+  border-top: 1px solid var(--separator);
+  background: var(--bg-elevated);
 }
 
 .barStep {
   height: 44px;
   border: 0;
-  border-radius: 12px;
-  background: #3a3a3c;
-  color: inherit;
+  border-radius: var(--radius);
+  background: var(--fill-strong);
+  color: var(--text);
   font-size: 26px;
   line-height: 1;
   cursor: pointer;
 }
 
 .barNext {
-  background: #0a84ff;
+  background: var(--accent);
   color: #fff;
 }
 
@@ -320,7 +339,7 @@
 }
 
 .barTitle span {
-  color: #ff9f0a;
+  color: var(--accent);
   font-size: 11px;
   font-weight: 600;
 }
@@ -328,7 +347,7 @@
 .barTitle strong {
   max-width: 100%;
   overflow: hidden;
-  font-size: 15px;
+  font-size: var(--text-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -337,7 +356,7 @@
   position: fixed;
   z-index: 10;
   right: 0;
-  bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 6px);
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 7px);
   left: 0;
   display: flex;
   flex-direction: column;
@@ -345,10 +364,10 @@
   max-height: 70dvh;
   padding: 16px;
   overflow: auto;
-  border-radius: 18px 18px 0 0;
-  background: #2c2c2e;
-  color: #f2f2f7;
-  box-shadow: 0 -10px 30px rgb(0 0 0 / 0.4);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
 }
 
 .sheetHead {
@@ -362,7 +381,7 @@
   height: 32px;
   border: 0;
   border-radius: 50%;
-  background: #3a3a3c;
+  background: var(--fill);
   color: inherit;
   font-size: 14px;
   cursor: pointer;

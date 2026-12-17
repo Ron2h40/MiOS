@@ -96,7 +96,7 @@ export function DemoBridge() {
   if (demo !== "tab") return null;
   return (
     <div className={s.banner} role="status">
-      <span>Demo · made-up data</span>
+      <span>MiOS demo engine · made-up data</span>
       <a href="/demo">Back to the demo</a>
       <button
         type="button"
