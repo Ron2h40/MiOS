@@ -256,3 +256,76 @@ const COMPUTER_STEPS: DemoStep[] = [
 ];
 
 export const DEMO_STEPS: Record<DemoDevice, DemoStep[]> = { phone: PHONE_STEPS, computer: COMPUTER_STEPS };
+
+/** The demo plans, in the order the plan menu shows them. */
+export type DemoPlan = "tour" | "sync";
+
+export const DEMO_PLANS: { id: DemoPlan; name: string; blurb: string }[] = [
+  { id: "tour", name: "Full tour", blurb: "Every part of MiOS, step by step." },
+  { id: "sync", name: "Live sync", blurb: "A computer and a phone on one account, updating each other." },
+];
+
+/** A Live sync step: what each screen shows. */
+export interface SyncStep {
+  title: string;
+  say: string;
+  computer: DemoView;
+  phone: DemoView;
+}
+
+const HOME = { path: "/m/general" };
+const PHONE_HOME = { path: "/m/general", tab: "home" } as const;
+const PHONE_COUNTS: Spot = { text: "Ready", closest: "div" };
+const QUEUE: Spot = { css: '[aria-labelledby="ready-queue"]' };
+
+/** The Live sync walkthrough: the computer and the phone side by side, on one made-up account. Change it here. */
+export const SYNC_STEPS: SyncStep[] = [
+  {
+    title: "One account, two screens",
+    say: "MiOS on a computer and MiOS on a phone, both signed in to the same made-up account. Whatever you do on one shows on the other straight away. Everything here is clickable.",
+    computer: HOME,
+    phone: PHONE_HOME,
+  },
+  {
+    title: "Finish on the phone",
+    say: "Tap Done on the phone, then answer or skip its look-back. The computer takes the task out of Running at the same moment.",
+    computer: { ...HOME, spot: { text: "The referee holds the rest.", closest: "section" } },
+    phone: { ...PHONE_HOME, spot: { text: "Write the weekly report", closest: "section" } },
+  },
+  {
+    title: "Start on the computer",
+    say: "Press Start on a task in the computer's Ready queue and give your guess. The phone shows it running, with the same timer.",
+    computer: { ...HOME, spot: QUEUE },
+    phone: { ...PHONE_HOME, spot: PHONE_COUNTS },
+  },
+  {
+    title: "Add a task on the phone",
+    say: "Tap + on the phone and add a task. It joins the computer's queue as soon as you save it.",
+    computer: { ...HOME, spot: QUEUE },
+    phone: { path: "/m/general", tab: "schedule", spot: { css: '[aria-label="Add a task"]' } },
+  },
+  {
+    title: "Pause on the computer",
+    say: "Press Pause on the computer. The phone's timer stops at the same moment. Resume it from either one.",
+    computer: { ...HOME, spot: { text: "The referee holds the rest.", closest: "section" } },
+    phone: { ...PHONE_HOME, spot: { css: '[aria-label="Time spent"]', parent: true } },
+  },
+  {
+    title: "A medicine, logged once",
+    say: "Tap Log on the phone's Vitamin D note. The computer's note clears too, so the dose isn't logged twice.",
+    computer: { ...HOME, spot: { css: '[aria-label="Medicines today"]' } },
+    phone: { ...PHONE_HOME, spot: { text: "Take Vitamin D", closest: "section" } },
+  },
+  {
+    title: "Rules apply everywhere",
+    say: "Change “Tasks running at once” in the computer's Settings. The phone's Running count shows the new limit.",
+    computer: { path: "/settings", spot: { text: "Limits that keep your day sane.", closest: "section" } },
+    phone: { ...PHONE_HOME, spot: PHONE_COUNTS },
+  },
+  {
+    title: "In the real MiOS",
+    say: "Here both screens share this browser tab, so no account is needed. In the real MiOS, each device signs in to your account (Google or email) and changes travel through it, usually within a second or two.",
+    computer: HOME,
+    phone: PHONE_HOME,
+  },
+];

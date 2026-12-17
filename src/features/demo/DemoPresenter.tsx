@@ -1,25 +1,46 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { PHONE_QUERY } from "@/features/phone/usePhone";
 import { clearDemoData, isDemo, leaveDemo } from "@/state/demo";
-import { DEMO_STEPS, type DemoDevice } from "./steps";
+import { DEMO_PLANS, DEMO_STEPS, SYNC_STEPS, type DemoDevice, type DemoPlan, type DemoView } from "./steps";
 import s from "./demo.module.css";
 
 /** The phone's screen, in CSS pixels; it grows or shrinks to fit, keeping its shape. */
 const PHONE = { w: 390, h: 844 };
 /** Narrower than this, the computer layout is drawn at this width and scaled down, so it stays the computer layout. */
 const COMPUTER_MIN_W = 1024;
-/** Space around the screen. */
+/** Space around the screens. */
 const GAP = 16;
-const stepKey = (d: DemoDevice) => `mios-demo:step:${d}`;
+/** Room at the top for the plan menu. */
+const TOP = 60;
+/** Space between the two screens in Live sync. */
+const BETWEEN = 24;
+/** In Live sync, the phone takes at most this share of the width. */
+const PHONE_SHARE = 0.36;
+
 const START = "/m/general?demo=1";
 const BRIDGE_WAIT_MS = 15_000;
+const PLAN_KEY = "mios-demo:plan";
+const stepKey = (name: string) => `mios-demo:step:${name}`;
 
-const savedStep = (d: DemoDevice): number => {
+const isPlan = (p: string | null): p is DemoPlan => DEMO_PLANS.some((x) => x.id === p);
+
+const savedPlan = (): DemoPlan => {
   try {
-    const n = Number(window.sessionStorage.getItem(stepKey(d)));
-    return Number.isInteger(n) && n >= 0 && n < DEMO_STEPS[d].length ? n : 0;
+    const asked = new URLSearchParams(window.location.search).get("plan");
+    if (isPlan(asked)) return asked;
+    const saved = window.sessionStorage.getItem(PLAN_KEY);
+    return isPlan(saved) ? saved : "tour";
+  } catch {
+    return "tour";
+  }
+};
+
+const savedStep = (name: string, count: number): number => {
+  try {
+    const n = Number(window.sessionStorage.getItem(stepKey(name)));
+    return Number.isInteger(n) && n >= 0 && n < count ? n : 0;
   } catch {
     return 0;
   }
@@ -33,17 +54,20 @@ const leave = () => {
 };
 
 /**
- * The demo, for presenting MiOS: the real app with made-up data, and a step
- * card that moves it through a fixed order. On a computer: the computer
- * layout (or the phone layout in a frame) beside the card. On a phone: MiOS
- * full screen, with a small step bar at the bottom. Everything stays clickable.
+ * The MiOS demo engine: the real app with made-up data, and a step card that
+ * moves it through a demo plan. The plan menu at the top left switches plans.
+ * On a computer the screens fill the space beside the card; on a phone, MiOS
+ * fills the screen with a small step bar at the bottom. Everything stays clickable.
  */
 export function DemoPresenter() {
   const [where, setWhere] = useState<"loading" | "phone" | "computer">("loading");
+  const [plan, setPlan] = useState<DemoPlan>("tour");
 
   useEffect(() => {
-    // Opening /demo puts this tab in the demo; the frame shares it.
+    // Opening /demo puts this tab in the demo; the frames share it.
     isDemo();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- known only in the browser
+    setPlan(savedPlan());
     const mq = window.matchMedia(PHONE_QUERY);
     const set = () => setWhere(mq.matches ? "phone" : "computer");
     set();
@@ -51,53 +75,95 @@ export function DemoPresenter() {
     return () => mq.removeEventListener("change", set);
   }, []);
 
+  const choose = (p: DemoPlan) => {
+    setPlan(p);
+    try {
+      window.sessionStorage.setItem(PLAN_KEY, p);
+      window.history.replaceState(null, "", p === "tour" ? "/demo" : `/demo?plan=${p}`);
+    } catch {
+      // ignore
+    }
+  };
+
   if (where === "loading") return <div className={s.page} />;
-  return where === "phone" ? <PhoneDemo /> : <ComputerDemo />;
+  const menu = <PlanMenu plan={plan} choose={choose} />;
+  if (plan === "sync") return where === "phone" ? <SyncPhone menu={menu} /> : <SyncComputer menu={menu} />;
+  return where === "phone" ? <PhoneDemo menu={menu} /> : <ComputerDemo menu={menu} />;
 }
 
-/** The step, the frame and Reset, shared by both versions. */
-function useDemo(device: DemoDevice) {
-  const steps = DEMO_STEPS[device];
-  const [step, setStep] = useState(() => savedStep(device));
-  const [load, setLoad] = useState(0);
-  /** Off while resetting, so the old frame can't save over the fresh data. */
-  const [frameOn, setFrameOn] = useState(true);
-  const frame = useRef<HTMLIFrameElement>(null);
+/** The plan menu, floating at the top left, like a document's page indicator. */
+function PlanMenu({ plan, choose }: { plan: DemoPlan; choose: (p: DemoPlan) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const at = DEMO_PLANS.findIndex((p) => p.id === plan);
 
-  // Each layout keeps its own place.
   useEffect(() => {
-    setStep(savedStep(device));
-  }, [device]);
+    if (!open) return;
+    const close = (e: PointerEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [open]);
 
-  const at = Math.min(step, steps.length - 1);
-  const current = steps[at];
+  return (
+    <div className={s.plan} ref={box}>
+      <button type="button" className={s.planButton} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu">
+        <span className={s.planCount}>
+          {at + 1} / {DEMO_PLANS.length}
+        </span>
+        <strong>{DEMO_PLANS[at].name}</strong>
+        <span aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div className={s.planList} role="menu" aria-label="Demo plans">
+          {DEMO_PLANS.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={p.id === plan}
+              onClick={() => {
+                setOpen(false);
+                if (p.id !== plan) choose(p.id);
+              }}
+            >
+              <span className={s.planCount}>{i + 1}</span>
+              <span>
+                <strong>{p.name}</strong>
+                <small>{p.blurb}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Where the plan is, saved per plan; arrow keys move it (while no frame has focus). */
+function useStep(name: string, count: number) {
+  // Each plan and layout keeps its own place in this tab (gone on Reset), read fresh on each render.
+  const [, moved] = useState(0);
+  const at = savedStep(name, count);
 
   const go = useCallback(
     (i: number) => {
-      const next = Math.max(0, Math.min(steps.length - 1, i));
-      setStep(next);
+      const next = Math.max(0, Math.min(count - 1, i));
       try {
-        window.sessionStorage.setItem(stepKey(device), String(next));
+        window.sessionStorage.setItem(stepKey(name), String(next));
       } catch {
         // ignore
       }
+      moved((n) => n + 1);
     },
-    [device, steps.length],
+    [name, count],
   );
 
-  // Move the frame to the step once MiOS has loaded in it.
-  useEffect(() => {
-    if (!frameOn) return;
-    const until = Date.now() + BRIDGE_WAIT_MS;
-    const timer = window.setInterval(() => {
-      const bridge = frame.current?.contentWindow?.__miosDemo;
-      if (bridge) bridge.show(current);
-      if (bridge || Date.now() > until) window.clearInterval(timer);
-    }, 200);
-    return () => window.clearInterval(timer);
-  }, [current, load, frameOn]);
-
-  // Arrow keys move through the steps (while the frame isn't focused).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -108,98 +174,194 @@ function useDemo(device: DemoDevice) {
     return () => window.removeEventListener("keydown", onKey);
   }, [go, at]);
 
-  const reset = () => {
-    setFrameOn(false);
-  };
-
-  // Once the old frame is gone: drop the demo's data (and both layouts' places), and load it fresh at step 1.
-  useEffect(() => {
-    if (frameOn) return;
-    clearDemoData();
-    setStep(0);
-    setLoad((n) => n + 1);
-    setFrameOn(true);
-  }, [frameOn]);
-
-  const iframe = (style?: CSSProperties) =>
-    frameOn && <iframe key={load} ref={frame} src={START} title="MiOS demo engine" className={s.frame} style={style} />;
-
-  return { steps, step: at, current, go, reset, iframe };
+  return { step: at, go };
 }
 
-function ComputerDemo() {
-  const [device, setDevice] = useState<DemoDevice>("computer");
-  const { steps, step, current, go, reset, iframe } = useDemo(device);
-  const stage = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLElement>(null);
-  const { w, h, scale } = useFit(stage, device);
+/** Reset: the frames go, the demo's data goes, and they load fresh at step 1. */
+function useReset(go: (i: number) => void) {
+  const [load, setLoad] = useState(0);
+  /** Off while resetting, so an old frame can't save over the fresh data. */
+  const [on, setOn] = useState(true);
 
+  useEffect(() => {
+    if (on) return;
+    clearDemoData();
+    go(0);
+    /* eslint-disable react-hooks/set-state-in-effect -- after the old frames have unmounted */
+    setLoad((n) => n + 1);
+    setOn(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [on, go]);
+
+  return { load, on, reset: () => setOn(false) };
+}
+
+/** MiOS in a frame, moved to `view` once it has loaded. */
+function Frame({ view, style }: { view: DemoView; style?: CSSProperties }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const until = Date.now() + BRIDGE_WAIT_MS;
+    const timer = window.setInterval(() => {
+      const bridge = frame.current?.contentWindow?.__miosDemo;
+      if (bridge) bridge.show(view);
+      if (bridge || Date.now() > until) window.clearInterval(timer);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [view]);
+  return <iframe ref={frame} src={START} title="MiOS demo engine" className={s.frame} style={style} />;
+}
+
+interface Walk {
+  steps: { title: string; say: string }[];
+  step: number;
+  go: (i: number) => void;
+  reset: () => void;
+}
+
+/** The step card, the step list, Reset and Leave, beside the screens on a computer. */
+function Panel({ walk, head, onReset }: { walk: Walk; head?: ReactNode; onReset: () => void }) {
+  const { steps, step, go } = walk;
+  const current = steps[step];
+  return (
+    <>
+      <header className={s.panelHead}>
+        <strong>MiOS demo engine</strong>
+        {head}
+      </header>
+
+      <section className={s.card}>
+        <p className={s.count}>
+          Step {step + 1} of {steps.length}
+        </p>
+        <h1 className={s.title}>{current.title}</h1>
+        <p className={s.say}>{current.say}</p>
+        <div className={s.nav}>
+          <button type="button" className={s.back} onClick={() => go(step - 1)} disabled={step === 0}>
+            ← Back
+          </button>
+          <button type="button" className={s.next} onClick={() => go(step + 1)} disabled={step === steps.length - 1}>
+            Next →
+          </button>
+        </div>
+      </section>
+
+      <StepList steps={steps} step={step} go={go} />
+
+      <footer className={s.foot}>
+        <button type="button" className={s.reset} onClick={onReset}>
+          ↺ Reset demo
+        </button>
+        <button type="button" className={s.leave} onClick={leave}>
+          Leave the demo
+        </button>
+        <p className={s.note}>Made-up data, kept in this tab only. Nothing is saved to an account. AI gives demo answers.</p>
+      </footer>
+    </>
+  );
+}
+
+/** A computer page: the screens on the left, the panel on the right. */
+function ComputerPage({ menu, stage, screens, walk, head }: { menu: ReactNode; stage: RefObject<HTMLDivElement | null>; screens: ReactNode; walk: Walk; head?: ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
   return (
     <div className={s.page}>
       <div className={s.stage} ref={stage}>
-        <div className={s.device} data-device={device} style={{ width: w * scale, height: h * scale }}>
-          {iframe({ width: w, height: h, transform: `scale(${scale})` })}
-        </div>
+        {menu}
+        <div className={s.screens}>{screens}</div>
       </div>
-
       <aside className={s.panel} aria-label="Demo steps" ref={panel}>
-        <header className={s.panelHead}>
-          <strong>MiOS demo engine</strong>
-          <div className={s.switch} role="group" aria-label="Layout">
-            {(["computer", "phone"] as const).map((d) => (
-              <button key={d} type="button" aria-pressed={device === d} onClick={() => setDevice(d)}>
-                {d === "phone" ? "Phone" : "Computer"}
-              </button>
-            ))}
-          </div>
-        </header>
-
-        <section className={s.card}>
-          <p className={s.count}>
-            Step {step + 1} of {steps.length}
-          </p>
-          <h1 className={s.title}>{current.title}</h1>
-          <p className={s.say}>{current.say}</p>
-          <div className={s.nav}>
-            <button type="button" className={s.back} onClick={() => go(step - 1)} disabled={step === 0}>
-              ← Back
-            </button>
-            <button type="button" className={s.next} onClick={() => go(step + 1)} disabled={step === steps.length - 1}>
-              Next →
-            </button>
-          </div>
-        </section>
-
-        <StepList steps={steps} step={step} go={go} />
-
-        <footer className={s.foot}>
-          <button
-            type="button"
-            className={s.reset}
-            onClick={() => {
-              panel.current?.scrollTo({ top: 0 });
-              reset();
-            }}
-          >
-            ↺ Reset demo
-          </button>
-          <button type="button" className={s.leave} onClick={leave}>
-            Leave the demo
-          </button>
-          <p className={s.note}>Made-up data, kept in this tab only. Nothing is saved to an account. AI gives demo answers.</p>
-        </footer>
+        <Panel
+          walk={walk}
+          head={head}
+          onReset={() => {
+            panel.current?.scrollTo({ top: 0 });
+            walk.reset();
+          }}
+        />
       </aside>
     </div>
   );
 }
 
-function PhoneDemo() {
-  const { steps, step, current, go, reset, iframe } = useDemo("phone");
+function ComputerDemo({ menu }: { menu: ReactNode }) {
+  const [device, setDevice] = useState<DemoDevice>("computer");
+  const steps = DEMO_STEPS[device];
+  const { step, go } = useStep(`tour:${device}`, steps.length);
+  const { load, on, reset } = useReset(go);
+  const stage = useRef<HTMLDivElement>(null);
+  const fit = useFit(stage);
+  const { w, h, scale } = device === "phone" ? phoneFit(fit.W, fit.H) : computerFit(fit.W, fit.H);
+
+  return (
+    <ComputerPage
+      menu={menu}
+      stage={stage}
+      walk={{ steps, step, go, reset }}
+      head={
+        <div className={s.switch} role="group" aria-label="Layout">
+          {(["computer", "phone"] as const).map((d) => (
+            <button key={d} type="button" aria-pressed={device === d} onClick={() => setDevice(d)}>
+              {d === "phone" ? "Phone" : "Computer"}
+            </button>
+          ))}
+        </div>
+      }
+      screens={
+        <div className={s.device} data-device={device} style={{ width: w * scale, height: h * scale }}>
+          {on && <Frame key={load} view={steps[step]} style={{ width: w, height: h, transform: `scale(${scale})` }} />}
+        </div>
+      }
+    />
+  );
+}
+
+function SyncComputer({ menu }: { menu: ReactNode }) {
+  const { step, go } = useStep("sync:computer", SYNC_STEPS.length);
+  const { load, on, reset } = useReset(go);
+  const stage = useRef<HTMLDivElement>(null);
+  const { W, H } = useFit(stage);
+  const phone = phoneFit(Math.max(1, W * PHONE_SHARE), H);
+  const computer = computerFit(Math.max(1, W - phone.w * phone.scale - BETWEEN), H);
+  const current = SYNC_STEPS[step];
+
+  return (
+    <ComputerPage
+      menu={menu}
+      stage={stage}
+      walk={{ steps: SYNC_STEPS, step, go, reset }}
+      head={<span className={s.live}>● Live</span>}
+      screens={
+        <>
+          <div className={s.device} data-device="computer" style={{ width: computer.w * computer.scale, height: computer.h * computer.scale }}>
+            {on && (
+              <Frame
+                key={`c${load}`}
+                view={current.computer}
+                style={{ width: computer.w, height: computer.h, transform: `scale(${computer.scale})` }}
+              />
+            )}
+          </div>
+          <div className={s.device} data-device="phone" style={{ width: phone.w * phone.scale, height: phone.h * phone.scale }}>
+            {on && (
+              <Frame key={`p${load}`} view={current.phone} style={{ width: phone.w, height: phone.h, transform: `scale(${phone.scale})` }} />
+            )}
+          </div>
+        </>
+      }
+    />
+  );
+}
+
+/** A phone page: the screens fill the phone, with the step bar and its notes sheet under them. */
+function PhonePage({ menu, walk, children }: { menu: ReactNode; walk: Walk; children: ReactNode }) {
+  const { steps, step, go, reset } = walk;
+  const current = steps[step];
   const [open, setOpen] = useState(false);
 
   return (
     <div className={s.phonePage}>
-      <div className={s.phoneFrame}>{iframe()}</div>
+      {menu}
+      <div className={s.phoneScreens}>{children}</div>
 
       {open && (
         <div className={s.sheet} role="dialog" aria-label="Demo steps">
@@ -264,6 +426,41 @@ function PhoneDemo() {
   );
 }
 
+function PhoneDemo({ menu }: { menu: ReactNode }) {
+  const steps = DEMO_STEPS.phone;
+  const { step, go } = useStep("tour:phone", steps.length);
+  const { load, on, reset } = useReset(go);
+  return (
+    <PhonePage menu={menu} walk={{ steps, step, go, reset }}>
+      <div className={s.fill}>{on && <Frame key={load} view={steps[step]} />}</div>
+    </PhonePage>
+  );
+}
+
+/** On a phone, Live sync stacks the two screens: the computer above, the phone below. */
+function SyncPhone({ menu }: { menu: ReactNode }) {
+  const { step, go } = useStep("sync:phone", SYNC_STEPS.length);
+  const { load, on, reset } = useReset(go);
+  const top = useRef<HTMLDivElement>(null);
+  const { W, H } = useFit(top, 0, 0);
+  const computer = computerFit(W, H);
+  const current = SYNC_STEPS[step];
+  return (
+    <PhonePage menu={menu} walk={{ steps: SYNC_STEPS, step, go, reset }}>
+      <div className={s.syncTop} ref={top}>
+        {on && (
+          <Frame
+            key={`c${load}`}
+            view={current.computer}
+            style={{ width: computer.w, height: computer.h, transform: `scale(${computer.scale})` }}
+          />
+        )}
+      </div>
+      <div className={s.fill}>{on && <Frame key={`p${load}`} view={current.phone} />}</div>
+    </PhonePage>
+  );
+}
+
 function StepList({ steps, step, go }: { steps: { title: string }[]; step: number; go: (i: number) => void }) {
   return (
     <ol className={s.list}>
@@ -278,32 +475,30 @@ function StepList({ steps, step, go }: { steps: { title: string }[]; step: numbe
   );
 }
 
-/**
- * The screen's size and scale for the space there is. The computer layout
- * fills it (drawn wider and scaled down only when the space is narrow); the
- * phone keeps its shape and grows or shrinks to fit.
- */
-function useFit(stage: RefObject<HTMLDivElement | null>, device: DemoDevice): { w: number; h: number; scale: number } {
-  const [fit, setFit] = useState({ w: PHONE.w, h: PHONE.h, scale: 1 });
+/** The phone keeps its shape and grows or shrinks to fit. */
+const phoneFit = (W: number, H: number) => ({ ...PHONE, scale: Math.min(W / PHONE.w, H / PHONE.h) });
+
+/** The computer layout fills the space, drawn wider and scaled down only when the space is narrow. */
+const computerFit = (W: number, H: number) => {
+  const w = Math.max(W, COMPUTER_MIN_W);
+  const scale = W / w;
+  return { w, h: H / scale, scale };
+};
+
+/** The space for the screens, less the gap around them and the room for the plan menu. */
+function useFit(stage: RefObject<HTMLDivElement | null>, gap = GAP, top = TOP): { W: number; H: number } {
+  const [size, setSize] = useState({ W: PHONE.w, H: PHONE.h });
   useLayoutEffect(() => {
     const el = stage.current;
     if (!el) return;
     const measure = () => {
       const r = el.getBoundingClientRect();
-      const W = Math.max(1, r.width - 2 * GAP);
-      const H = Math.max(1, r.height - 2 * GAP);
-      if (device === "phone") {
-        setFit({ ...PHONE, scale: Math.min(W / PHONE.w, H / PHONE.h) });
-      } else {
-        const w = Math.max(W, COMPUTER_MIN_W);
-        const scale = W / w;
-        setFit({ w, h: H / scale, scale });
-      }
+      setSize({ W: Math.max(1, r.width - 2 * gap), H: Math.max(1, r.height - gap - top) });
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [stage, device]);
-  return fit;
+  }, [stage, gap, top]);
+  return size;
 }

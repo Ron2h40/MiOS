@@ -136,6 +136,22 @@ describe("demo mode keeps the person's own data apart", () => {
     expect(demo.appStorage()).toBe(local);
   });
 
+  it("lets the demo's screens follow each other's changes, never the person's own tabs", async () => {
+    openAt("/m/general", "?demo=1");
+    const { followOtherTabs } = await import("../otherTabs");
+    const reload = vi.fn();
+    followOtherTabs("mios:v1", reload);
+    const listen = (window.addEventListener as ReturnType<typeof vi.fn>).mock.calls.find(([type]) => type === "storage")![1] as (
+      e: Partial<StorageEvent>,
+    ) => void;
+    // The person's own MiOS saving in another tab: the demo ignores it.
+    listen({ key: "mios:v1", storageArea: window.localStorage });
+    expect(reload).not.toHaveBeenCalled();
+    // The other demo screen saving the made-up data: this one follows.
+    listen({ key: "mios-demo:mios:v1", storageArea: window.sessionStorage });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it("isn't the demo anywhere else", async () => {
     openAt("/m/general");
     const { isDemo } = await import("../demo");

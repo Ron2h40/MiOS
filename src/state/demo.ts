@@ -77,6 +77,10 @@ export const appStorage = (seeds?: Seeds): Storage => {
   return local;
 };
 
+/** Where a key is saved in this browser, as the browser names it in a storage event. */
+export const savedAs = (key: string): { area: Storage; key: string } =>
+  isDemo() ? { area: window.sessionStorage, key: PREFIX + key } : { area: window.localStorage, key };
+
 /** Throw away the demo's data in this tab; the next load starts from the made-up data again. */
 export const clearDemoData = () => {
   try {
