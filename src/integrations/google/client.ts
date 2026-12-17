@@ -1,3 +1,4 @@
+import { appStorage, isDemo } from "@/state/demo";
 import { MIOS_CALENDAR, type GEvent } from "./mapping";
 import { GOOGLE_SCOPES, hasAllGoogleScopes } from "./scopes";
 
@@ -17,7 +18,8 @@ export { GOOGLE_SCOPES };
 const API = "https://www.googleapis.com/calendar/v3";
 const GIS_SRC = "https://accounts.google.com/gsi/client";
 
-export const googleClientId = (): string | undefined => process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || undefined;
+/** None in the demo: it never connects to Google Calendar. */
+export const googleClientId = (): string | undefined => (isDemo() ? undefined : process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || undefined);
 
 // ---------------------------------------------------------------------------
 // Sign-in
@@ -163,8 +165,8 @@ let tokens: Map<string, Token> | null = null;
 
 const persist = () => {
   try {
-    if (tokens?.size) localStorage.setItem(TOKENS_KEY, JSON.stringify(Object.fromEntries(tokens)));
-    else localStorage.removeItem(TOKENS_KEY);
+    if (tokens?.size) appStorage().setItem(TOKENS_KEY, JSON.stringify(Object.fromEntries(tokens)));
+    else appStorage().removeItem(TOKENS_KEY);
   } catch {
     // Storage blocked: the tokens still work for this page.
   }
@@ -175,9 +177,9 @@ const all = (): Map<string, Token> => {
   if (tokens) return tokens;
   tokens = new Map();
   try {
-    const saved = JSON.parse(localStorage.getItem(TOKENS_KEY) ?? "{}") as Record<string, Token>;
+    const saved = JSON.parse(appStorage().getItem(TOKENS_KEY) ?? "{}") as Record<string, Token>;
     for (const [k, t] of Object.entries(saved)) if (t && typeof t.value === "string" && t.expiresAt > Date.now()) tokens.set(k, t);
-    localStorage.removeItem(OLD_TOKEN_KEY);
+    appStorage().removeItem(OLD_TOKEN_KEY);
   } catch {
     // Unreadable: start empty.
   }
@@ -210,8 +212,8 @@ export const forgetGoogleToken = () => {
   all().clear();
   persist();
   try {
-    localStorage.removeItem(OLD_TOKEN_KEY);
-    localStorage.removeItem(GOOGLE_PROBLEM_KEY);
+    appStorage().removeItem(OLD_TOKEN_KEY);
+    appStorage().removeItem(GOOGLE_PROBLEM_KEY);
   } catch {
     // Storage blocked: nothing was kept.
   }

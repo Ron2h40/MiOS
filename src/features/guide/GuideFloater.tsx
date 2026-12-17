@@ -1,5 +1,6 @@
 "use client";
 
+import { appStorage } from "@/state/demo";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ERROR_TEXT } from "@/features/ai/AiHelp";
@@ -40,14 +41,15 @@ const pageName = (pathname: string, phone: boolean, tab: keyof typeof PHONE_TABS
 
 const readSeen = () => {
   try {
-    return localStorage.getItem(SEEN_KEY) === "1";
+    // The demo starts with the note seen: its own step points at help.
+    return appStorage({ [SEEN_KEY]: () => "1" }).getItem(SEEN_KEY) === "1";
   } catch {
     return true;
   }
 };
 const markSeen = () => {
   try {
-    localStorage.setItem(SEEN_KEY, "1");
+    appStorage().setItem(SEEN_KEY, "1");
   } catch {
     // Storage blocked: the note shows again next visit, which is harmless.
   }

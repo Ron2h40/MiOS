@@ -1,5 +1,6 @@
 "use client";
 
+import { appStorage } from "@/state/demo";
 import { useRef, useState, type PointerEvent } from "react";
 import type { PhoneNotice } from "./notices";
 import s from "./phone.module.css";
@@ -22,7 +23,7 @@ const POS_KEY = "mios:floater";
 
 const savedPos = (): { x: number; y: number } | null => {
   try {
-    const v = JSON.parse(localStorage.getItem(POS_KEY) ?? "null");
+    const v = JSON.parse(appStorage().getItem(POS_KEY) ?? "null");
     return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? v : null;
   } catch {
     return null;
@@ -97,7 +98,7 @@ export function Floater({ notices, onOpen }: { notices: PhoneNotice[]; onOpen: (
     if (g.mode === "drag") {
       setDragging(false);
       try {
-        if (pos) localStorage.setItem(POS_KEY, JSON.stringify(pos));
+        if (pos) appStorage().setItem(POS_KEY, JSON.stringify(pos));
       } catch {
         // Not remembered; it still moved.
       }

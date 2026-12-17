@@ -180,3 +180,23 @@ label {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* The demo points at what to tap (see DemoBridge). */
+[data-demo-spot] {
+  outline: 3px solid #ff9f0a;
+  outline-offset: 3px;
+  border-radius: 12px;
+  animation: demo-spot 1.6s ease-in-out infinite;
+}
+
+@keyframes demo-spot {
+  50% {
+    outline-color: rgb(255 159 10 / 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-demo-spot] {
+    animation: none;
+  }
+}

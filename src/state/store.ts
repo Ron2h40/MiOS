@@ -4,6 +4,8 @@ import { create } from "zustand";
 import type { CalendarRef, GoogleLink } from "@/integrations/google/mapping";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { safeStorage } from "./storageHealth";
+import { appStorage } from "./demo";
+import { buildDemoData } from "./demoData";
 import { followOtherTabs } from "./otherTabs";
 import {
   migrateModeIds,
@@ -124,7 +126,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
 };
 
-interface Data {
+export interface Data {
   tasks: Task[];
   events: MiosEvent[];
   settings: Settings;
@@ -1353,7 +1355,10 @@ export const useMios = create<MiosStore>()(
       version: SCHEMA_VERSION,
       // `window.localStorage` throws on the server, which tells persist to skip storage there.
       // When the browser's storage is full, saving is skipped and the app says so (see storageHealth).
-      storage: createJSONStorage(() => safeStorage(window.localStorage)),
+      // The demo keeps its own copy in its tab, starting from made-up data.
+      storage: createJSONStorage(() =>
+        safeStorage(appStorage({ [STORAGE_KEY]: () => JSON.stringify({ state: buildDemoData(initialData()), version: SCHEMA_VERSION }) })),
+      ),
       partialize: ({
         tasks,
         events,

@@ -1,5 +1,6 @@
 "use client";
 
+import { appStorage, isDemo } from "./demo";
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { ChunkHead, MonthChunk, MonthDetails } from "@/core";
@@ -21,9 +22,14 @@ import { setHeadsSource } from "./sealedSource";
 
 const DB = "mios-history";
 
+/** The browser's IndexedDB, if MiOS may use it here. The demo keeps no sealed months, so it never opens the real store. */
+const idb = (): IDBFactory | undefined => (typeof indexedDB === "undefined" || isDemo() ? undefined : indexedDB);
+
 const openDb = (): Promise<IDBDatabase> =>
   new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
+    const db = idb();
+    if (!db) return reject(new Error("Sealed months aren't kept here."));
+    const req = db.open(DB, 1);
     req.onupgradeneeded = () => {
       req.result.createObjectStore("heads", { keyPath: "id" });
       req.result.createObjectStore("details", { keyPath: "id" });
@@ -48,7 +54,7 @@ const run = async <T>(stores: string[], mode: IDBTransactionMode, work: (tx: IDB
 };
 
 const device = {
-  heads: async (): Promise<ChunkHead[]> => ((await run<ChunkHead[]>(["heads"], "readonly", (tx) => tx.objectStore("heads").getAll())) ?? []),
+  heads: async (): Promise<ChunkHead[]> => (idb() ? ((await run<ChunkHead[]>(["heads"], "readonly", (tx) => tx.objectStore("heads").getAll())) ?? []) : []),
   details: async (id: string): Promise<MonthDetails> => {
     const row = await run<{ id: string; details: MonthDetails }>(["details"], "readonly", (tx) => tx.objectStore("details").get(id));
     if (!row) throw new Error(`This month's history isn't on this device (${id}).`);
@@ -65,13 +71,14 @@ const device = {
 };
 
 /** Sealed months kept on this device (a guest's, until they reach an account). */
-export const deviceHeads = async (): Promise<ChunkHead[]> => (typeof indexedDB === "undefined" ? [] : device.heads());
+export const deviceHeads = async (): Promise<ChunkHead[]> => (idb() ? device.heads() : []);
 
 /** Delete this device's store of sealed months only (they're in the account now, or were let go). */
 export const deleteDeviceStore = async (): Promise<void> => {
-  if (typeof indexedDB === "undefined") return;
+  const db = idb();
+  if (!db) return;
   await new Promise<void>((resolve) => {
-    const req = indexedDB.deleteDatabase(DB);
+    const req = db.deleteDatabase(DB);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
 };
@@ -79,7 +86,7 @@ export const deleteDeviceStore = async (): Promise<void> => {
 /** Forget every sealed month this app knows about here (they were erased). */
 export const forgetSealed = (owner: string | null) => {
   try {
-    localStorage.removeItem(CACHE_KEY);
+    appStorage().removeItem(CACHE_KEY);
   } catch {
     // ignore
   }
@@ -89,14 +96,15 @@ export const forgetSealed = (owner: string | null) => {
 
 /** Forget this device's sealed months (with the rest of its local data). */
 export const clearDeviceChunks = async (): Promise<void> => {
-  if (typeof indexedDB === "undefined") return;
+  const db = idb();
+  if (!db) return;
   try {
-    localStorage.removeItem(CACHE_KEY);
+    appStorage().removeItem(CACHE_KEY);
   } catch {
     // ignore
   }
   await new Promise<void>((resolve) => {
-    const req = indexedDB.deleteDatabase(DB);
+    const req = db.deleteDatabase(DB);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
   useChunks.setState({ owner: null, heads: null, listed: false, details: {}, loading: {} });
@@ -132,7 +140,7 @@ const OWNER_KEY = "mios:sync-owner";
 
 const readCache = (): { owner: string; heads: ChunkHead[] } | null => {
   try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) ?? "null");
+    return JSON.parse(appStorage().getItem(CACHE_KEY) ?? "null");
   } catch {
     return null;
   }
@@ -140,7 +148,7 @@ const readCache = (): { owner: string; heads: ChunkHead[] } | null => {
 
 const writeCache = (owner: string, heads: ChunkHead[]) => {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ owner, heads }));
+    appStorage().setItem(CACHE_KEY, JSON.stringify({ owner, heads }));
   } catch {
     // Storage full: the list is read again next time.
   }
@@ -152,7 +160,7 @@ const initial = (): ChunkState => {
   const cache = readCache();
   let likely: string | null = null;
   try {
-    likely = localStorage.getItem(OWNER_KEY) ?? "device";
+    likely = appStorage().getItem(OWNER_KEY) ?? "device";
   } catch {
     // ignore
   }

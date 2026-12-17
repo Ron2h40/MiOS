@@ -1,5 +1,6 @@
 "use client";
 
+import { appStorage, isDemo } from "./demo";
 import {
   buildChunk,
   conclusionNumbers,
@@ -58,7 +59,7 @@ const stamp = (now: number) => `${ownerNow() ?? ""}:${dayKey(now)}`;
 /** Sealing already ran today on this device, for whoever's data is here now. */
 export const sealedToday = (now = Date.now()): boolean => {
   try {
-    return localStorage.getItem(LAST_KEY) === stamp(now);
+    return appStorage().getItem(LAST_KEY) === stamp(now);
   } catch {
     return false;
   }
@@ -67,7 +68,7 @@ export const sealedToday = (now = Date.now()): boolean => {
 /** Run again at the next check (new data came in, e.g. an import). */
 export const sealAgainSoon = () => {
   try {
-    localStorage.removeItem(LAST_KEY);
+    appStorage().removeItem(LAST_KEY);
   } catch {
     // ignore
   }
@@ -112,6 +113,8 @@ const summaryFor = (month: string, fresh: MonthDetails, heads: readonly ChunkHea
 
 const run = async (now: number): Promise<SealReport> => {
   const report: SealReport = { saved: [], cleared: [] };
+  // The demo's made-up data stays as it is, with no sealed history.
+  if (isDemo()) return { ...report, skipped: "Not in the demo." };
   const owner = ownerNow();
   if (!owner) return { ...report, skipped: "Still checking who's signed in." };
   if (owner !== "device" && !["synced", "partial"].includes(useAccount.getState().phase)) {
@@ -185,7 +188,7 @@ const WAIT_KEY = "mios:conclusion-wait";
 
 const waits = (): Record<string, number> => {
   try {
-    return JSON.parse(localStorage.getItem(WAIT_KEY) ?? "{}");
+    return JSON.parse(appStorage().getItem(WAIT_KEY) ?? "{}");
   } catch {
     return {};
   }
@@ -196,8 +199,8 @@ const setWait = (month: string, since: number | null) => {
   if (since === null) delete all[month];
   else all[month] = since;
   try {
-    if (Object.keys(all).length) localStorage.setItem(WAIT_KEY, JSON.stringify(all));
-    else localStorage.removeItem(WAIT_KEY);
+    if (Object.keys(all).length) appStorage().setItem(WAIT_KEY, JSON.stringify(all));
+    else appStorage().removeItem(WAIT_KEY);
   } catch {
     // ignore: at worst it waits again.
   }
@@ -233,7 +236,7 @@ const withConclusion = async (month: string, s: PeriodSummary, heads: readonly C
 
 const markDone = (report: SealReport, now: number): SealReport => {
   try {
-    localStorage.setItem(LAST_KEY, stamp(now));
+    appStorage().setItem(LAST_KEY, stamp(now));
   } catch {
     // ignore: it runs again next time, which is safe.
   }

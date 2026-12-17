@@ -291,7 +291,7 @@ export type AiErrorCode =
   | "signed_out";
 
 /** Why an answer came from the demo: no API key on the server, or a guest while guests get demo AI. */
-export type DemoReason = "no_key" | "guest";
+export type DemoReason = "no_key" | "guest" | "demo";
 
 export type AiResponse<K extends AiKind = AiKind> =
   | {

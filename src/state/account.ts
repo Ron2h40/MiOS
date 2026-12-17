@@ -1,5 +1,6 @@
 "use client";
 
+import { appStorage } from "./demo";
 import { create } from "zustand";
 import { migrateModeIds } from "@/core";
 import { confirmItsYou, deleteSignIn, watchAccount, type Account } from "@/integrations/firebase/auth";
@@ -87,7 +88,7 @@ let ownerUnknown = false;
 const ownsCopy = (uid: string): boolean => {
   if (ownerUnknown) return true;
   try {
-    return localStorage.getItem(OWNER_KEY) === uid;
+    return appStorage().getItem(OWNER_KEY) === uid;
   } catch {
     return true;
   }
@@ -95,8 +96,8 @@ const ownsCopy = (uid: string): boolean => {
 
 const setOwner = (uid: string | null) => {
   try {
-    if (uid) localStorage.setItem(OWNER_KEY, uid);
-    else localStorage.removeItem(OWNER_KEY);
+    if (uid) appStorage().setItem(OWNER_KEY, uid);
+    else appStorage().removeItem(OWNER_KEY);
     ownerUnknown = false;
   } catch {
     ownerUnknown = uid !== null;
@@ -123,7 +124,7 @@ const toMaps = (o: Record<string, Record<string, string>> = {}): Maps =>
 
 const loadSaved = (uid: string): { base: Maps; text: Maps } | null => {
   try {
-    const saved = JSON.parse(localStorage.getItem(BASE_KEY) ?? "null") as BaseStore | null;
+    const saved = JSON.parse(appStorage().getItem(BASE_KEY) ?? "null") as BaseStore | null;
     if (!saved || saved.uid !== uid) return null;
     return { base: toMaps(saved.base), text: toMaps(saved.text) };
   } catch {
@@ -138,7 +139,7 @@ const saveBase = (uid: string, base: Maps, text: Maps = new Map()) => {
   for (const [name, ids] of base) out.base[name] = Object.fromEntries(ids);
   for (const [name, ids] of text) out.text![name] = Object.fromEntries(ids);
   try {
-    localStorage.setItem(BASE_KEY, JSON.stringify(out));
+    appStorage().setItem(BASE_KEY, JSON.stringify(out));
   } catch {
     // Storage full or blocked: the next start reconciles from scratch, which is safe.
   }
@@ -750,7 +751,7 @@ export const forgetLocalData = () => {
   setOwner(null);
   stop();
   try {
-    localStorage.removeItem(BASE_KEY);
+    appStorage().removeItem(BASE_KEY);
   } catch {
     // ignore
   }

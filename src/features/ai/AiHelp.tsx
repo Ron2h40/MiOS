@@ -122,7 +122,7 @@ export function AiCard<T>({
             ✦
           </span>
           {title}
-          {status.state === "done" && demo && <span className={s.demo}>{demoReason === "guest" ? "Demo AI · sign in for real AI" : "Demo AI · no API key"}</span>}
+          {status.state === "done" && demo && <span className={s.demo}>{demoReason === "guest" ? "Demo AI · sign in for real AI" : demoReason === "demo" ? "Demo AI" : "Demo AI · no API key"}</span>}
         </span>
         {onClose && (
           <Button size="sm" variant="plain" onClick={onClose}>

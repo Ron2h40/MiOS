@@ -1,5 +1,7 @@
 "use client";
 
+import { appStorage, isDemo } from "./demo";
+import { mockResult } from "@/ai/mock";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { hasActiveBlockers, type Task } from "@/core";
@@ -88,6 +90,12 @@ export async function callAi<K extends AiKind>(kind: K, payload: AiRequestMap[K]
   const stage = useMios.getState().settings.stage;
   const notes = opts.notes === false ? [] : (useAi.getState().log[0]?.notes ?? []).map(plainNames);
   const now = new Date();
+  if (isDemo()) {
+    // The demo always gets MiOS's built-in demo answers: instant, the same every time, and no AI allowance used.
+    const call = { kind, payload, context: { stage, now: now.toString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, notes } };
+    useAi.setState({ demo: true, demoReason: "demo" });
+    return { ok: true, result: mockResult(call), mock: true, demoReason: "demo" } as AiResponse<K>;
+  }
   try {
     // Signed in: send the sign-in token, so the server counts this person's allowance.
     const token = firebaseConfigured() ? await idToken().catch(() => null) : null;
@@ -179,7 +187,7 @@ export const useAi = create<AiState>()(
     {
       name: "mios:ai:v1",
       version: 1,
-      storage: createJSONStorage(() => window.localStorage),
+      storage: createJSONStorage(() => appStorage()),
       partialize: ({ log, popupHistory, popupStock, learnedClearedAt }) => ({ log, popupHistory, popupStock, learnedClearedAt }),
     },
   ),

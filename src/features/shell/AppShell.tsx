@@ -12,6 +12,7 @@ import { ReviewRuntime } from "@/features/assist/ReviewRuntime";
 import { TimeCheckRuntime } from "@/features/assist/TimeTaken";
 import { CalendarRuntime, CheckInBanner } from "@/features/calendar/CheckIn";
 import { GoogleRuntime } from "@/features/calendar/GoogleSync";
+import { DemoBridge } from "@/features/demo/DemoBridge";
 import { GuideFloater } from "@/features/guide/GuideFloater";
 import { PhoneShell } from "@/features/phone/PhoneShell";
 import { usePhone } from "@/features/phone/usePhone";
@@ -36,7 +37,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const hydrated = useHydrated();
   const phone = usePhone();
-  if (phone) return <PhoneShell>{children}</PhoneShell>;
+  if (phone)
+    return (
+      <>
+        <PhoneShell>{children}</PhoneShell>
+        <DemoBridge />
+      </>
+    );
 
   // Phones get the phone layout once the page has loaded; until then the desktop frame stays hidden on them.
   return (
@@ -91,6 +98,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       <Toaster />
+      <DemoBridge />
       {hydrated && (
         <>
           <GuideFloater />

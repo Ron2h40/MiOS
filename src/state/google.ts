@@ -1,5 +1,6 @@
 "use client";
 
+import { appStorage } from "./demo";
 import { create } from "zustand";
 import { CALENDAR_WINDOW, MINUTE_MS, type CalendarEvent } from "@/core";
 import {
@@ -67,7 +68,7 @@ export interface GoogleProblem {
 /** The last thing that went wrong, kept in this browser until a sync works (a reload would lose it otherwise). */
 export const lastGoogleProblem = (): GoogleProblem | null => {
   try {
-    const p = JSON.parse(localStorage.getItem(GOOGLE_PROBLEM_KEY) ?? "null") as GoogleProblem | null;
+    const p = JSON.parse(appStorage().getItem(GOOGLE_PROBLEM_KEY) ?? "null") as GoogleProblem | null;
     return p && typeof p.message === "string" ? p : null;
   } catch {
     return null;
@@ -76,8 +77,8 @@ export const lastGoogleProblem = (): GoogleProblem | null => {
 
 const keepProblem = (message: string | null) => {
   try {
-    if (message) localStorage.setItem(GOOGLE_PROBLEM_KEY, JSON.stringify({ message, at: new Date().toISOString() }));
-    else localStorage.removeItem(GOOGLE_PROBLEM_KEY);
+    if (message) appStorage().setItem(GOOGLE_PROBLEM_KEY, JSON.stringify({ message, at: new Date().toISOString() }));
+    else appStorage().removeItem(GOOGLE_PROBLEM_KEY);
   } catch {
     // Storage blocked: the message still shows until a reload.
   }
