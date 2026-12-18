@@ -132,7 +132,22 @@ const builders: { [K in AiKind]: Builder<K> } = {
     schema: S.obj({ severity: S.enum(["none", "low", "high"]), warning: S.str, why: S.str }),
   }),
   estimate: (p, call) => ({
-    user: `Estimate how long this task will take in minutes and how much effort it needs. Use the user's past guesses versus actual times to correct for their habits.\nTask: ${localJson(call, p.task)}\nPast tasks: ${localJson(call, p.history)}`,
+    user: [
+      "Estimate how long this task will take, in minutes, and how much effort it needs. Weigh these, in this order:",
+      "1. The task itself: what the work involves, from its title, mode and steps (steps marked done are already finished). Think about how long that work usually takes.",
+      "2. The user's own guess. The title may be short or vague and only the user knows what it really means, so take the guess seriously, more so when the title says little.",
+      '3. Past tasks: "same task" and "similar" ones are the best evidence of how long this kind of work takes this user; go by their actual times. Their look-back answers may say what took longer than expected.',
+      "4. Habits: how the user's guesses usually compare with actual times in each mode (usualRatio is actual divided by guess; 1.3 means 30% longer). A correction, weaker when counted from few tasks.",
+      "5. Focus and Energy right now (0 to 100, MiOS's own estimate): a hint only. Low levels can make work slower. Mention them only if they matter.",
+      "In `why`, say in one or two sentences what the estimate is based on (for example the steps, an earlier time they did this task, their guess). Do not only say that they tend to over- or underestimate.",
+      `Task: ${localJson(call, p.task)}`,
+      `The user's guess: ${p.guess ? `${p.guess} minutes` : "none"}`,
+      `Past tasks, closest first: ${localJson(call, p.history)}`,
+      `Habits by mode: ${json(p.habits)}`,
+      p.levels ? `Right now: Focus ${p.levels.focus}%, Energy ${p.levels.energy}%` : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
     schema: S.obj({ minutes: S.num, effort: S.enum(["low", "medium", "high"]), why: S.str }),
   }),
   analyze: (p, call) => ({

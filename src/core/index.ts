@@ -10,6 +10,7 @@ export * from "./deadlock";
 export * from "./starvation";
 export * from "./referee";
 export * from "./timeGuess";
+export * from "./estimateInput";
 export * from "./modes";
 export * from "./stages";
 export * from "./resources";

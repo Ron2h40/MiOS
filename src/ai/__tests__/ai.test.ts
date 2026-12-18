@@ -220,3 +220,31 @@ describe("demo AI (no API key)", () => {
     expect(again.questions[0].prompt).not.toBe(first.questions[0].prompt);
   });
 });
+
+describe("the AI time estimate", () => {
+  const payload = {
+    task: { ...aiTask("a", { title: "Report", mode: "work" as const }), steps: [{ title: "Gather notes", done: true }, { title: "Write it", done: false }] },
+    guess: 30,
+    history: [{ title: "Report", mode: "work" as const, estimate: 30, actual: 50, match: "same task" as const, lookBack: ["What took longer? The charts"] }],
+    habits: [{ mode: "work" as const, tasks: 4, usualRatio: 1.3 }],
+    levels: { focus: 20, energy: 60 },
+  };
+
+  it("weighs the task itself, the guess, past tasks, habits and Focus, and asks what it was based on", () => {
+    const { user } = buildPrompt({ kind: "estimate", context: ctx(), payload });
+    expect(user).toContain("The task itself");
+    expect(user).toContain("The user's guess: 30 minutes");
+    expect(user).toContain("Gather notes");
+    expect(user).toContain("The charts");
+    expect(user).toContain('"usualRatio":1.3');
+    expect(user).toContain("Focus 20%, Energy 60%");
+    expect(user).toContain("what the estimate is based on");
+  });
+
+  it("gives a demo answer from the same task before, the guess and the steps", () => {
+    const r = mockResult({ kind: "estimate", context: ctx(), payload });
+    expect(r).toMatchObject({ minutes: 40 });
+    expect((r as { why: string }).why).toContain("took about 50 minutes, and you guessed 30");
+    expect((r as { why: string }).why).toContain("1 step left");
+  });
+});

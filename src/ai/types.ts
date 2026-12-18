@@ -5,7 +5,7 @@
  * plain data only. The OS core in `src/core` never imports from here: MiOS
  * must keep working with AI turned off.
  */
-import type { ConclusionNumbers, ISODateTime, Priority, ProcessState, ProgressNote, ProgressNumbers, ProtectedBlock, ResearchSource, Stage, TaskModeId } from "@/core";
+import type { ConclusionNumbers, EstimateExample, ISODateTime, ModeHabit, Priority, ProcessState, ProgressNote, ProgressNumbers, ProtectedBlock, ResearchSource, Stage, TaskModeId } from "@/core";
 
 /** The P0 AI features. Each one follows the stage rules in `STAGE_POLICY`. */
 export type AiFeature = "priority" | "schedule" | "interrupt" | "estimate";
@@ -84,9 +84,16 @@ export interface InterruptResult {
 }
 
 export interface EstimateRequest {
-  task: AiTask;
-  /** Past finished tasks with a guess and actual time, newest last. */
-  history: { title: string; estimate: number; actual: number }[];
+  /** The task, with its steps (the user's guess is `guess`, not in here). */
+  task: AiTask & { steps?: { title: string; done: boolean }[] };
+  /** The user's own guess, in minutes. */
+  guess?: number;
+  /** Past timed tasks most like this one, closest first. */
+  history: EstimateExample[];
+  /** The user's guessing habit in each mode, counted by MiOS. */
+  habits: ModeHabit[];
+  /** Focus and Energy right now (0–100, MiOS's own model): a hint only. */
+  levels?: { focus: number; energy: number };
 }
 export interface EstimateResult {
   minutes: number;

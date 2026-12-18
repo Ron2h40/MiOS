@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Task } from "@/core";
+import { estimateExamples, modeHabits, type Task } from "@/core";
 import type { EstimateResult } from "@/ai/types";
-import { useStage } from "@/state/hooks";
+import { useNow, useResources, useStage } from "@/state/hooks";
 import { callAi, toAiTask } from "@/state/ai";
 import { useMios } from "@/state/store";
-import { timedExamples } from "@/state/timedExamples";
+import { ESTIMATE_POOL, timedTasks } from "@/state/timedExamples";
 import { formatMinutes } from "@/ui/format";
 import { AiCard, AiHelpButton, type AiStatus } from "./AiHelp";
 import s from "./ai.module.css";
@@ -21,6 +21,8 @@ const EFFORT_LABEL = { low: "Light load", medium: "Medium load", high: "Heavy lo
 export function EstimateAssist({ task, guess }: { task: Task; guess: number | undefined }) {
   const tasks = useMios((st) => st.tasks);
   const logAiUse = useMios((st) => st.logAiUse);
+  const meds = useMios((st) => st.meds);
+  const { levels } = useResources(useNow());
   const { stage, policy } = useStage();
   const [status, setStatus] = useState<AiStatus<EstimateResult>>({ state: "idle" });
   const autoRan = useRef(false);
@@ -28,8 +30,18 @@ export function EstimateAssist({ task, guess }: { task: Task; guess: number | un
   const run = async () => {
     setStatus({ state: "loading" });
     const byId = new Map(tasks.map((t) => [t.id, t]));
-    const history = (await timedExamples(tasks)).map((x) => ({ title: x.title, estimate: x.estimate, actual: Math.round(x.actual) }));
-    const r = await callAi("estimate", { task: { ...toAiTask(task, byId), estimateMinutes: guess }, history });
+    const past = await timedTasks(tasks, ESTIMATE_POOL);
+    const r = await callAi("estimate", {
+      task: {
+        ...toAiTask(task, byId),
+        estimateMinutes: undefined,
+        ...(task.steps?.length ? { steps: task.steps.map((st) => ({ title: st.title, done: st.done })) } : {}),
+      },
+      guess,
+      history: estimateExamples(task, past, meds.map((m) => m.name)),
+      habits: modeHabits(past),
+      levels: { focus: levels.focus, energy: levels.energy },
+    });
     setStatus(r.ok ? { state: "done", result: r.result } : { state: "error", error: r.error });
   };
 

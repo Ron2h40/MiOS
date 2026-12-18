@@ -107,14 +107,27 @@ export const mockResult = <K extends AiKind>(call: AiCall<K>): AiResultMap[K] =>
     }
     case "estimate": {
       const p = (call as AiCall<"estimate">).payload;
-      const ratio = p.history.length ? p.history.reduce((s, h) => s + h.actual / h.estimate, 0) / p.history.length : 1;
-      const base = p.task.estimateMinutes ?? 30;
-      const minutes = Math.max(5, Math.round((base * ratio) / 5) * 5);
-      return {
-        minutes,
-        effort: minutes > 90 ? "high" : minutes > 30 ? "medium" : "low",
-        why: p.history.length ? `Your past tasks ran ${ratio.toFixed(1)}x your guesses, so this adjusts for that.` : "No past tasks to compare yet, so this is a rough guess.",
-      } as AiResultMap[K];
+      const same = p.history.filter((h) => h.match === "same task" || h.match === "similar");
+      const habit = p.habits.find((h) => h.mode === p.task.mode);
+      const left = p.task.steps?.filter((st) => !st.done).length;
+      let minutes: number;
+      let why: string;
+      if (same.length) {
+        const actuals = same.map((h) => h.actual).sort((a, b) => a - b);
+        const usual = actuals[Math.floor(actuals.length / 2)];
+        minutes = p.guess ? (usual + p.guess) / 2 : usual;
+        why = `${same.length === 1 ? "A task like this" : `${same.length} tasks like this`} took about ${usual} minutes${p.guess ? `, and you guessed ${p.guess}` : ""}.`;
+      } else if (p.guess) {
+        const ratio = habit && habit.tasks >= 3 ? habit.usualRatio : 1;
+        minutes = p.guess * ratio;
+        why = ratio !== 1 ? `Nothing like it yet; your guesses in this mode usually run ${ratio}x, so this starts from your guess and adjusts.` : "Nothing like it yet, so this starts from your guess.";
+      } else {
+        minutes = 30;
+        why = "No guess and nothing like it yet, so this is a rough guess.";
+      }
+      if (left) why += ` ${left} step${left === 1 ? "" : "s"} left.`;
+      minutes = Math.max(5, Math.round(minutes / 5) * 5);
+      return { minutes, effort: minutes > 90 ? "high" : minutes > 30 ? "medium" : "low", why } as AiResultMap[K];
     }
     case "analyze": {
       const p = (call as AiCall<"analyze">).payload;
