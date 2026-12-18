@@ -11,6 +11,11 @@
 
 const FLAG = "mios:demo";
 const PREFIX = "mios-demo:";
+/** Kept apart from the demo's data, so Reset doesn't change the language. */
+const LANG = "mios:demo:lang";
+
+/** The demo's language: English, or Simplified Chinese. */
+export type DemoLang = "en" | "zh";
 
 let cached: boolean | undefined;
 
@@ -81,6 +86,23 @@ export const appStorage = (seeds?: Seeds): Storage => {
 export const savedAs = (key: string): { area: Storage; key: string } =>
   isDemo() ? { area: window.sessionStorage, key: PREFIX + key } : { area: window.localStorage, key };
 
+/** The demo's language in this tab (the demo page and its frames share it). */
+export const demoLang = (): DemoLang => {
+  try {
+    return window.sessionStorage.getItem(LANG) === "zh" ? "zh" : "en";
+  } catch {
+    return "en";
+  }
+};
+
+export const setDemoLang = (lang: DemoLang) => {
+  try {
+    window.sessionStorage.setItem(LANG, lang);
+  } catch {
+    // ignore
+  }
+};
+
 /** Throw away the demo's data in this tab; the next load starts from the made-up data again. */
 export const clearDemoData = () => {
   try {
@@ -95,6 +117,7 @@ export const leaveDemo = () => {
   clearDemoData();
   try {
     window.sessionStorage.removeItem(FLAG);
+    window.sessionStorage.removeItem(LANG);
   } catch {
     // ignore
   }

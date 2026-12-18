@@ -3,8 +3,8 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { usePhoneUi } from "@/features/phone/phoneUi";
-import { isDemo, leaveDemo } from "@/state/demo";
-import type { DemoView, Spot } from "./steps";
+import { demoLang, isDemo, leaveDemo } from "@/state/demo";
+import { inLang, type DemoView, type Spot } from "./steps";
 import s from "./demo.module.css";
 
 declare global {
@@ -27,8 +27,9 @@ const find = (spot: Spot): Element | null => {
     return spot.parent ? (el?.parentElement ?? null) : (el ?? null);
   }
   // The smallest element showing the text, then its closest wrapper.
+  const text = inLang(spot.text, demoLang());
   const all = [...document.querySelectorAll("h2, h3, strong, span, button, a, p")].filter(
-    (el) => !!el.textContent?.includes(spot.text) && shown(el),
+    (el) => !!el.textContent?.includes(text) && shown(el),
   );
   const el = all.sort((a, b) => (a.textContent?.length ?? 0) - (b.textContent?.length ?? 0))[0];
   return el ? (spot.closest ? (el.closest(spot.closest) ?? el) : el) : null;
@@ -94,10 +95,11 @@ export function DemoBridge() {
   }, [pathname]);
 
   if (demo !== "tab") return null;
+  const zh = demoLang() === "zh";
   return (
-    <div className={s.banner} role="status">
-      <span>MiOS demo engine · made-up data</span>
-      <a href="/demo">Back to the demo</a>
+    <div className={s.banner} role="status" lang={zh ? "zh-CN" : "en"}>
+      <span>{zh ? "MiOS 演示引擎 · 虚构数据" : "MiOS demo engine · made-up data"}</span>
+      <a href="/demo">{zh ? "返回演示" : "Back to the demo"}</a>
       <button
         type="button"
         onClick={() => {
@@ -107,7 +109,7 @@ export function DemoBridge() {
           window.location.href = "/m/general";
         }}
       >
-        Leave
+        {zh ? "退出" : "Leave"}
       </button>
     </div>
   );

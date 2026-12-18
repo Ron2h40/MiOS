@@ -192,3 +192,36 @@ describe("the demo's made-up person", () => {
     expect(d.resourceEntries.every((e) => Date.parse(e.at) <= now)).toBe(true);
   });
 });
+
+describe("the demo in Chinese", () => {
+  const CHINESE = /[一-鿿]/;
+
+  it("starts the made-up person in Chinese, every name and title translated, and keeps the language until Leave", async () => {
+    openAt("/demo");
+    session.setItem("mios:demo:lang", "zh");
+    const before = local.snapshot();
+    const { useMios } = await import("../store");
+    const s = useMios.getState();
+
+    const texts = [
+      ...s.tasks.flatMap((t) => [t.title, ...(t.steps ?? []).map((st) => st.title), ...t.blockedBy.flatMap((b) => ("label" in b ? [b.label] : []))]),
+      ...s.meds.map((m) => m.name),
+      ...s.calendarSources.map((c) => c.name),
+      ...s.calendarEvents.flatMap((e) => [e.title, e.location ?? "街"]),
+      ...s.repeats.map((r) => r.template.title),
+      ...s.settings.protectedBlocks.map((b) => b.label),
+    ];
+    expect(texts.length).toBeGreaterThan(20);
+    expect(texts.filter((t) => !CHINESE.test(t))).toEqual([]);
+    expect(s.tasks.some((t) => t.title === "写周报")).toBe(true);
+    expect(local.snapshot()).toEqual(before);
+
+    const demo = await import("../demo");
+    expect(demo.demoLang()).toBe("zh");
+    demo.clearDemoData();
+    expect(demo.demoLang()).toBe("zh");
+    demo.leaveDemo();
+    expect(demo.demoLang()).toBe("en");
+    expect(session.keys()).toEqual([]);
+  });
+});

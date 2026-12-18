@@ -15,6 +15,8 @@ import {
   type Task,
   type TaskModeId,
 } from "@/core";
+import type { DemoLang } from "./demo";
+import { demoDataInChinese } from "./demoDataZh";
 import { buildSampleTasks } from "./sampleData";
 import type { Data } from "./store";
 
@@ -53,7 +55,12 @@ const hhmm = (ms: number) => {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-export const buildDemoData = (base: Data, now = Date.now()): Data => {
+export const buildDemoData = (base: Data, now = Date.now(), lang: DemoLang = "en"): Data => {
+  const data = buildEnglish(base, now);
+  return lang === "zh" ? demoDataInChinese(data) : data;
+};
+
+const buildEnglish = (base: Data, now: number): Data => {
   const rnd = random(7);
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)];
   const iso = (ms: number) => new Date(ms).toISOString();

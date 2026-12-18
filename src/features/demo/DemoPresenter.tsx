@@ -1,9 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { PHONE_QUERY } from "@/features/phone/usePhone";
-import { clearDemoData, isDemo, leaveDemo } from "@/state/demo";
-import { DEMO_PLANS, DEMO_STEPS, SYNC_STEPS, type DemoDevice, type DemoPlan, type DemoView } from "./steps";
+import { clearDemoData, demoLang, isDemo, leaveDemo, setDemoLang, type DemoLang } from "@/state/demo";
+import { DEMO_PLANS, DEMO_STEPS, SYNC_STEPS, inLang, type DemoDevice, type DemoPlan, type DemoView, type Words } from "./steps";
 import s from "./demo.module.css";
 
 /** The phone's screen, in CSS pixels; it grows or shrinks to fit, keeping its shape. */
@@ -25,6 +36,82 @@ const PLAN_KEY = "mios-demo:plan";
 const stepKey = (name: string) => `mios-demo:step:${name}`;
 
 const isPlan = (p: string | null): p is DemoPlan => DEMO_PLANS.some((x) => x.id === p);
+
+/** The demo engine's own words, in each language. MiOS's screens stay in English. */
+const UI = {
+  en: {
+    engine: "MiOS demo engine",
+    step: (n: number, of: number) => `Step ${n} of ${of}`,
+    bar: (n: number, of: number) => `MiOS demo engine · ${n} of ${of}`,
+    back: "← Back",
+    next: "Next →",
+    backLabel: "Back",
+    nextLabel: "Next",
+    reset: "↺ Reset demo",
+    leave: "Leave the demo",
+    note: "Made-up data, kept in this tab only. Nothing is saved to an account. AI gives demo answers.",
+    notePhone: "Made-up data, kept in this tab only. AI gives demo answers.",
+    computer: "Computer",
+    phone: "Phone",
+    layout: "Layout",
+    live: "● Live",
+    plans: "Demo plans",
+    steps: "Demo steps",
+    close: "Close",
+    demo: "Demo",
+    language: "Language",
+  },
+  zh: {
+    engine: "MiOS 演示引擎",
+    step: (n: number, of: number) => `第 ${n} 步，共 ${of} 步`,
+    bar: (n: number, of: number) => `MiOS 演示引擎 · ${n}/${of}`,
+    back: "← 上一步",
+    next: "下一步 →",
+    backLabel: "上一步",
+    nextLabel: "下一步",
+    reset: "↺ 重置演示",
+    leave: "退出演示",
+    note: "数据是虚构的，只保存在这个标签页里，不会存到任何账号。AI 给出的是演示回答（英文）。",
+    notePhone: "数据是虚构的，只保存在这个标签页里。AI 给出的是演示回答（英文）。",
+    computer: "电脑",
+    phone: "手机",
+    layout: "布局",
+    live: "● 实时",
+    plans: "演示方案",
+    steps: "演示步骤",
+    close: "关闭",
+    demo: "演示",
+    language: "语言",
+  },
+} satisfies Record<DemoLang, unknown>;
+
+const Lang = createContext<DemoLang>("en");
+const useUi = () => UI[useContext(Lang)];
+
+/** A walkthrough's steps in the demo's language. */
+const useSteps = (steps: { title: Words; say: Words }[]) => {
+  const lang = useContext(Lang);
+  return steps.map((st) => ({ title: inLang(st.title, lang), say: inLang(st.say, lang) }));
+};
+
+const savedLang = (): DemoLang => {
+  try {
+    const asked = new URLSearchParams(window.location.search).get("lang");
+    if (asked === "zh" || asked === "en") return asked;
+  } catch {
+    // ignore
+  }
+  return demoLang();
+};
+
+/** The demo's address for a plan and language. */
+const demoUrl = (plan: DemoPlan, lang: DemoLang) => {
+  const q = new URLSearchParams();
+  if (plan !== "tour") q.set("plan", plan);
+  if (lang === "zh") q.set("lang", "zh");
+  const query = q.toString();
+  return query ? `/demo?${query}` : "/demo";
+};
 
 const savedPlan = (): DemoPlan => {
   try {
@@ -62,12 +149,19 @@ const leave = () => {
 export function DemoPresenter() {
   const [where, setWhere] = useState<"loading" | "phone" | "computer">("loading");
   const [plan, setPlan] = useState<DemoPlan>("tour");
+  const [lang, setLang] = useState<DemoLang>("en");
+  /** The language being switched to, while the old frames are gone. */
+  const [switching, setSwitching] = useState<DemoLang | null>(null);
 
   useEffect(() => {
-    // Opening /demo puts this tab in the demo; the frames share it.
+    // Opening /demo puts this tab in the demo; the frames share it, and its language.
     isDemo();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- known only in the browser
+    const l = savedLang();
+    setDemoLang(l);
+    /* eslint-disable react-hooks/set-state-in-effect -- known only in the browser */
+    setLang(l);
     setPlan(savedPlan());
+    /* eslint-enable react-hooks/set-state-in-effect */
     const mq = window.matchMedia(PHONE_QUERY);
     const set = () => setWhere(mq.matches ? "phone" : "computer");
     set();
@@ -75,24 +169,60 @@ export function DemoPresenter() {
     return () => mq.removeEventListener("change", set);
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.title = UI[lang].engine;
+  }, [lang]);
+
+  // Switching language: once the old frames have gone, the made-up data starts
+  // again in the new language, at the same steps.
+  useEffect(() => {
+    if (!switching) return;
+    const keep = Object.keys(window.sessionStorage)
+      .filter((k) => k === PLAN_KEY || k.startsWith(stepKey("")))
+      .map((k) => [k, window.sessionStorage.getItem(k) ?? ""] as const);
+    clearDemoData();
+    keep.forEach(([k, v]) => window.sessionStorage.setItem(k, v));
+    setDemoLang(switching);
+    window.history.replaceState(null, "", demoUrl(plan, switching));
+    /* eslint-disable react-hooks/set-state-in-effect -- after the old frames have unmounted */
+    setLang(switching);
+    setSwitching(null);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [switching, plan]);
+
   const choose = (p: DemoPlan) => {
     setPlan(p);
     try {
       window.sessionStorage.setItem(PLAN_KEY, p);
-      window.history.replaceState(null, "", p === "tour" ? "/demo" : `/demo?plan=${p}`);
+      window.history.replaceState(null, "", demoUrl(p, lang));
     } catch {
       // ignore
     }
   };
 
-  if (where === "loading") return <div className={s.page} />;
-  const menu = <PlanMenu plan={plan} choose={choose} />;
-  if (plan === "sync") return where === "phone" ? <SyncPhone menu={menu} /> : <SyncComputer menu={menu} />;
-  return where === "phone" ? <PhoneDemo menu={menu} /> : <ComputerDemo menu={menu} />;
+  if (where === "loading" || switching) return <div className={s.page} />;
+  const menu = <PlanMenu plan={plan} choose={choose} lang={lang} setLang={(l) => l !== lang && setSwitching(l)} />;
+  return (
+    <Lang.Provider value={lang}>
+      {plan === "sync" ? (
+        where === "phone" ? (
+          <SyncPhone menu={menu} />
+        ) : (
+          <SyncComputer menu={menu} />
+        )
+      ) : where === "phone" ? (
+        <PhoneDemo menu={menu} />
+      ) : (
+        <ComputerDemo menu={menu} />
+      )}
+    </Lang.Provider>
+  );
 }
 
-/** The plan menu, floating at the top left, like a document's page indicator. */
-function PlanMenu({ plan, choose }: { plan: DemoPlan; choose: (p: DemoPlan) => void }) {
+/** The plan menu, floating at the top left like a document's page indicator, with the language beside it. */
+function PlanMenu({ plan, choose, lang, setLang }: { plan: DemoPlan; choose: (p: DemoPlan) => void; lang: DemoLang; setLang: (l: DemoLang) => void }) {
+  const ui = UI[lang];
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const at = DEMO_PLANS.findIndex((p) => p.id === plan);
@@ -116,11 +246,18 @@ function PlanMenu({ plan, choose }: { plan: DemoPlan; choose: (p: DemoPlan) => v
         <span className={s.planCount}>
           {at + 1} / {DEMO_PLANS.length}
         </span>
-        <strong>{DEMO_PLANS[at].name}</strong>
+        <strong>{DEMO_PLANS[at].name[lang]}</strong>
         <span aria-hidden>▾</span>
       </button>
+      <div className={s.lang} role="group" aria-label={ui.language}>
+        {(["en", "zh"] as const).map((l) => (
+          <button key={l} type="button" lang={l === "zh" ? "zh-CN" : "en"} aria-pressed={lang === l} onClick={() => setLang(l)}>
+            {l === "zh" ? "中文" : "EN"}
+          </button>
+        ))}
+      </div>
       {open && (
-        <div className={s.planList} role="menu" aria-label="Demo plans">
+        <div className={s.planList} role="menu" aria-label={ui.plans}>
           {DEMO_PLANS.map((p, i) => (
             <button
               key={p.id}
@@ -134,8 +271,8 @@ function PlanMenu({ plan, choose }: { plan: DemoPlan; choose: (p: DemoPlan) => v
             >
               <span className={s.planCount}>{i + 1}</span>
               <span>
-                <strong>{p.name}</strong>
-                <small>{p.blurb}</small>
+                <strong>{p.name[lang]}</strong>
+                <small>{p.blurb[lang]}</small>
               </span>
             </button>
           ))}
@@ -208,7 +345,7 @@ function Frame({ view, style }: { view: DemoView; style?: CSSProperties }) {
     }, 200);
     return () => window.clearInterval(timer);
   }, [view]);
-  return <iframe ref={frame} src={START} title="MiOS demo engine" className={s.frame} style={style} />;
+  return <iframe ref={frame} src={START} title={useUi().engine} className={s.frame} style={style} />;
 }
 
 interface Walk {
@@ -222,25 +359,24 @@ interface Walk {
 function Panel({ walk, head, onReset }: { walk: Walk; head?: ReactNode; onReset: () => void }) {
   const { steps, step, go } = walk;
   const current = steps[step];
+  const ui = useUi();
   return (
     <>
       <header className={s.panelHead}>
-        <strong>MiOS demo engine</strong>
+        <strong>{ui.engine}</strong>
         {head}
       </header>
 
       <section className={s.card}>
-        <p className={s.count}>
-          Step {step + 1} of {steps.length}
-        </p>
+        <p className={s.count}>{ui.step(step + 1, steps.length)}</p>
         <h1 className={s.title}>{current.title}</h1>
         <p className={s.say}>{current.say}</p>
         <div className={s.nav}>
           <button type="button" className={s.back} onClick={() => go(step - 1)} disabled={step === 0}>
-            ← Back
+            {ui.back}
           </button>
           <button type="button" className={s.next} onClick={() => go(step + 1)} disabled={step === steps.length - 1}>
-            Next →
+            {ui.next}
           </button>
         </div>
       </section>
@@ -249,12 +385,12 @@ function Panel({ walk, head, onReset }: { walk: Walk; head?: ReactNode; onReset:
 
       <footer className={s.foot}>
         <button type="button" className={s.reset} onClick={onReset}>
-          ↺ Reset demo
+          {ui.reset}
         </button>
         <button type="button" className={s.leave} onClick={leave}>
-          Leave the demo
+          {ui.leave}
         </button>
-        <p className={s.note}>Made-up data, kept in this tab only. Nothing is saved to an account. AI gives demo answers.</p>
+        <p className={s.note}>{ui.note}</p>
       </footer>
     </>
   );
@@ -263,13 +399,14 @@ function Panel({ walk, head, onReset }: { walk: Walk; head?: ReactNode; onReset:
 /** A computer page: the screens on the left, the panel on the right. */
 function ComputerPage({ menu, stage, screens, walk, head }: { menu: ReactNode; stage: RefObject<HTMLDivElement | null>; screens: ReactNode; walk: Walk; head?: ReactNode }) {
   const panel = useRef<HTMLElement>(null);
+  const lang = useContext(Lang);
   return (
-    <div className={s.page}>
+    <div className={s.page} lang={lang === "zh" ? "zh-CN" : "en"}>
       <div className={s.stage} ref={stage}>
         {menu}
         <div className={s.screens}>{screens}</div>
       </div>
-      <aside className={s.panel} aria-label="Demo steps" ref={panel}>
+      <aside className={s.panel} aria-label={useUi().steps} ref={panel}>
         <Panel
           walk={walk}
           head={head}
@@ -283,9 +420,22 @@ function ComputerPage({ menu, stage, screens, walk, head }: { menu: ReactNode; s
   );
 }
 
+/** Which walkthrough the computer tour shows, kept with the steps so a language switch keeps it. */
+const DEVICE_KEY = stepKey("device");
+
 function ComputerDemo({ menu }: { menu: ReactNode }) {
-  const [device, setDevice] = useState<DemoDevice>("computer");
+  const [device, setShown] = useState<DemoDevice>(() => (window.sessionStorage.getItem(DEVICE_KEY) === "phone" ? "phone" : "computer"));
+  const setDevice = (d: DemoDevice) => {
+    setShown(d);
+    try {
+      window.sessionStorage.setItem(DEVICE_KEY, d);
+    } catch {
+      // ignore
+    }
+  };
   const steps = DEMO_STEPS[device];
+  const words = useSteps(steps);
+  const ui = useUi();
   const { step, go } = useStep(`tour:${device}`, steps.length);
   const { load, on, reset } = useReset(go);
   const stage = useRef<HTMLDivElement>(null);
@@ -296,12 +446,12 @@ function ComputerDemo({ menu }: { menu: ReactNode }) {
     <ComputerPage
       menu={menu}
       stage={stage}
-      walk={{ steps, step, go, reset }}
+      walk={{ steps: words, step, go, reset }}
       head={
-        <div className={s.switch} role="group" aria-label="Layout">
+        <div className={s.switch} role="group" aria-label={ui.layout}>
           {(["computer", "phone"] as const).map((d) => (
             <button key={d} type="button" aria-pressed={device === d} onClick={() => setDevice(d)}>
-              {d === "phone" ? "Phone" : "Computer"}
+              {d === "phone" ? ui.phone : ui.computer}
             </button>
           ))}
         </div>
@@ -323,13 +473,15 @@ function SyncComputer({ menu }: { menu: ReactNode }) {
   const phone = phoneFit(Math.max(1, W * PHONE_SHARE), H);
   const computer = computerFit(Math.max(1, W - phone.w * phone.scale - BETWEEN), H);
   const current = SYNC_STEPS[step];
+  const words = useSteps(SYNC_STEPS);
+  const ui = useUi();
 
   return (
     <ComputerPage
       menu={menu}
       stage={stage}
-      walk={{ steps: SYNC_STEPS, step, go, reset }}
-      head={<span className={s.live}>● Live</span>}
+      walk={{ steps: words, step, go, reset }}
+      head={<span className={s.live}>{ui.live}</span>}
       screens={
         <>
           <div className={s.device} data-device="computer" style={{ width: computer.w * computer.scale, height: computer.h * computer.scale }}>
@@ -357,19 +509,19 @@ function PhonePage({ menu, walk, children }: { menu: ReactNode; walk: Walk; chil
   const { steps, step, go, reset } = walk;
   const current = steps[step];
   const [open, setOpen] = useState(false);
+  const ui = useUi();
+  const lang = useContext(Lang);
 
   return (
-    <div className={s.phonePage}>
+    <div className={s.phonePage} lang={lang === "zh" ? "zh-CN" : "en"}>
       {menu}
       <div className={s.phoneScreens}>{children}</div>
 
       {open && (
-        <div className={s.sheet} role="dialog" aria-label="Demo steps">
+        <div className={s.sheet} role="dialog" aria-label={ui.steps}>
           <div className={s.sheetHead}>
-            <p className={s.count}>
-              Step {step + 1} of {steps.length}
-            </p>
-            <button type="button" className={s.sheetClose} onClick={() => setOpen(false)} aria-label="Close">
+            <p className={s.count}>{ui.step(step + 1, steps.length)}</p>
+            <button type="button" className={s.sheetClose} onClick={() => setOpen(false)} aria-label={ui.close}>
               ✕
             </button>
           </div>
@@ -392,24 +544,22 @@ function PhonePage({ menu, walk, children }: { menu: ReactNode; walk: Walk; chil
                 setOpen(false);
               }}
             >
-              ↺ Reset demo
+              {ui.reset}
             </button>
             <button type="button" className={s.leave} onClick={leave}>
-              Leave the demo
+              {ui.leave}
             </button>
-            <p className={s.note}>Made-up data, kept in this tab only. AI gives demo answers.</p>
+            <p className={s.note}>{ui.notePhone}</p>
           </footer>
         </div>
       )}
 
-      <nav className={s.bar} aria-label="Demo">
-        <button type="button" className={s.barStep} onClick={() => go(step - 1)} disabled={step === 0} aria-label="Back">
+      <nav className={s.bar} aria-label={ui.demo}>
+        <button type="button" className={s.barStep} onClick={() => go(step - 1)} disabled={step === 0} aria-label={ui.backLabel}>
           ‹
         </button>
         <button type="button" className={s.barTitle} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          <span>
-            MiOS demo engine · {step + 1} of {steps.length}
-          </span>
+          <span>{ui.bar(step + 1, steps.length)}</span>
           <strong>{current.title}</strong>
         </button>
         <button
@@ -417,7 +567,7 @@ function PhonePage({ menu, walk, children }: { menu: ReactNode; walk: Walk; chil
           className={`${s.barStep} ${s.barNext}`}
           onClick={() => go(step + 1)}
           disabled={step === steps.length - 1}
-          aria-label="Next"
+          aria-label={ui.nextLabel}
         >
           ›
         </button>
@@ -428,10 +578,11 @@ function PhonePage({ menu, walk, children }: { menu: ReactNode; walk: Walk; chil
 
 function PhoneDemo({ menu }: { menu: ReactNode }) {
   const steps = DEMO_STEPS.phone;
+  const words = useSteps(steps);
   const { step, go } = useStep("tour:phone", steps.length);
   const { load, on, reset } = useReset(go);
   return (
-    <PhonePage menu={menu} walk={{ steps, step, go, reset }}>
+    <PhonePage menu={menu} walk={{ steps: words, step, go, reset }}>
       <div className={s.fill}>{on && <Frame key={load} view={steps[step]} />}</div>
     </PhonePage>
   );
@@ -445,8 +596,9 @@ function SyncPhone({ menu }: { menu: ReactNode }) {
   const { W, H } = useFit(top, 0, 0);
   const computer = computerFit(W, H);
   const current = SYNC_STEPS[step];
+  const words = useSteps(SYNC_STEPS);
   return (
-    <PhonePage menu={menu} walk={{ steps: SYNC_STEPS, step, go, reset }}>
+    <PhonePage menu={menu} walk={{ steps: words, step, go, reset }}>
       <div className={s.syncTop} ref={top}>
         {on && (
           <Frame

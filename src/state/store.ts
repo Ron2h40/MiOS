@@ -4,7 +4,7 @@ import { create } from "zustand";
 import type { CalendarRef, GoogleLink } from "@/integrations/google/mapping";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { safeStorage } from "./storageHealth";
-import { appStorage } from "./demo";
+import { appStorage, demoLang } from "./demo";
 import { buildDemoData } from "./demoData";
 import { followOtherTabs } from "./otherTabs";
 import {
@@ -1357,7 +1357,7 @@ export const useMios = create<MiosStore>()(
       // When the browser's storage is full, saving is skipped and the app says so (see storageHealth).
       // The demo keeps its own copy in its tab, starting from made-up data.
       storage: createJSONStorage(() =>
-        safeStorage(appStorage({ [STORAGE_KEY]: () => JSON.stringify({ state: buildDemoData(initialData()), version: SCHEMA_VERSION }) })),
+        safeStorage(appStorage({ [STORAGE_KEY]: () => JSON.stringify({ state: buildDemoData(initialData(), Date.now(), demoLang()), version: SCHEMA_VERSION }) })),
       ),
       partialize: ({
         tasks,
