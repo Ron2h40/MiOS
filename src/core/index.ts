@@ -30,3 +30,4 @@ export * from "./runningTime";
 export * from "./summary";
 export * from "./sealed";
 export * from "./chunks";
+export * from "./dataVersion";
