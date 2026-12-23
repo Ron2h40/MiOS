@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { minutesFromParts, partsFromMinutes, timeCheckDue, type Task, type TimeCheckPlace } from "@/core";
+import { finishedOnTime, minutesFromParts, partsFromMinutes, timeCheckDue, type Task, type TimeCheckPlace } from "@/core";
 import { useNow } from "@/state/hooks";
 import { useMios } from "@/state/store";
 import { formatMinutes } from "@/ui/format";
@@ -55,7 +55,16 @@ export function TimeTakenFields({
   );
 }
 
-export const ON_TIME_NOTE = "On time or late stays as it was when you clicked finish.";
+/** Fixing a time never changes on time or late; a late task says so plainly. */
+export function OnTimeNote({ task }: { task: Task }) {
+  return (
+    <p className={s.note}>
+      {finishedOnTime(task) === false
+        ? "This still counts as late, even if you just forgot to click Done. Try to click it right away next time."
+        : "On time or late stays as it was when you clicked finish."}
+    </p>
+  );
+}
 
 /** History: correct how long a finished task took. */
 export function EditTimeDialog({ task, onClose }: { task: Task; onClose: () => void }) {
@@ -92,7 +101,7 @@ export function EditTimeDialog({ task, onClose }: { task: Task; onClose: () => v
         mistake, put in how long it really took. Your time guesses learn from the new time.
       </p>
       <TimeTakenFields label="How long it really took" time={time} />
-      <p className={s.note}>{ON_TIME_NOTE}</p>
+      <OnTimeNote task={task} />
     </Dialog>
   );
 }
@@ -143,7 +152,7 @@ function TimeCheckDialog({ task }: { task: Task }) {
         really took.
       </p>
       <TimeTakenFields label="How long it really took" time={time} />
-      <p className={s.note}>{ON_TIME_NOTE}</p>
+      <OnTimeNote task={task} />
     </Dialog>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { fixedReviewQuestions, reviewDue, stepsProgress, timeCheckDue, timeChecked, type Task } from "@/core";
-import { ON_TIME_NOTE, TimeTakenFields, useTimeTaken } from "./TimeTaken";
+import { OnTimeNote, TimeTakenFields, useTimeTaken } from "./TimeTaken";
 import { WhyButton } from "@/features/ai/AiHelp";
 import { callAi, toAiTask } from "@/state/ai";
 import { useNow, useStage } from "@/state/hooks";
@@ -106,7 +106,7 @@ function ReviewDialog({ task, onClose }: { task: Task; onClose: () => void }) {
       {askTime && task.actualMinutes >= 1 && (
         <>
           <TimeTakenFields label="Time it took (change it if the task was left running)" time={time} />
-          <p className={s.note}>{ON_TIME_NOTE}</p>
+          <OnTimeNote task={task} />
         </>
       )}
       {q.state === "loading" ? (
