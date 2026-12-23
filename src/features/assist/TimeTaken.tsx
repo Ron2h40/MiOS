@@ -55,13 +55,16 @@ export function TimeTakenFields({
   );
 }
 
-/** Fixing a time never changes on time or late; a late task says so plainly. */
-export function OnTimeNote({ task }: { task: Task }) {
+/** Fixing a time never changes on time or late. The look-back shows this for every task. */
+export const ON_TIME_NOTE = "On time or late stays as it was when you clicked finish.";
+
+/** The same rule where a time is fixed on purpose: a late task says so plainly. */
+function OnTimeNote({ task }: { task: Task }) {
   return (
     <p className={s.note}>
       {finishedOnTime(task) === false
         ? "This still counts as late, even if you just forgot to click Done. Try to click it right away next time."
-        : "On time or late stays as it was when you clicked finish."}
+        : ON_TIME_NOTE}
     </p>
   );
 }
