@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "daily-totals": {
+      "schedule": "0 3 * * *",
+      "timezone": "America/Los_Angeles",
+      "path": "/api/totals"
+    }
+  }
+}

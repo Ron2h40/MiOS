@@ -65,6 +65,7 @@ Settings go in `.env.local`. See [`.env.example`](.env.example) for the full lis
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Google Calendar sync |
 | `GOOGLE_CLIENT_SECRET`, `GOOGLE_PASS_KEY` | Optional: keeps Calendar connected for signed-in people. Server only |
 | `NEXT_PUBLIC_FIREBASE_API_KEY`, `_AUTH_DOMAIN`, `_PROJECT_ID`, `_APP_ID` | Accounts and sync |
+| `CRON_SECRET`, `GCP_PROJECT_NUMBER`, `TOTALS_SHEET_ID` | Optional: the daily usage totals. Server only |
 | `NEXT_PUBLIC_GUEST_AI` | `real` (default) or `demo` for people who aren't signed in |
 | `NEXT_PUBLIC_GOOGLE_CALENDAR_OPEN` | Set to `1` once Google has verified the app's calendar access |
 | `NEXT_PUBLIC_FEEDBACK_URL` | Link for the Feedback button |
@@ -88,6 +89,10 @@ While the app is in testing mode, only test users can connect, and Google asks t
 5. Register a web app and copy its config into the four `NEXT_PUBLIC_FIREBASE_*` variables.
 
 The Firebase web config is public by design. The security rules are what protect the data.
+
+### Usage totals
+
+Once a day, Vercel calls `/api/totals`, which reads each account's creation date and activity log and writes weekly totals to a private Google Sheet. Numbers based on fewer than 5 people are hidden. It needs a service account named `mios-totals` that Vercel can act as through Workload Identity Federation (pool and provider both named `vercel`), with the Cloud Datastore Viewer and Firebase Authentication Viewer roles, and edit access to the sheet. No key is stored.
 
 ## Deploying
 

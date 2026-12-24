@@ -19,12 +19,19 @@ export default function PrivacyPage() {
           </p>
           <p>
             <strong>Accounts.</strong> An account is optional. If you sign in (with Google, or with an email and
-            password), MiOS also keeps a copy of your data in Google Firebase, so it follows you to other devices. Only
-            you can read it: the database refuses everyone else, and sync starts once your email is confirmed. Firebase
-            stores your email address and, for Google sign-in, your name. Signing out removes your data from this
+            password), MiOS also keeps a copy of your data in Google Firebase, so it follows you to other devices. Other
+            users can&apos;t read it: the database refuses them. The person who runs MiOS manages the database and could
+            technically open it, but doesn&apos;t look at individual people&apos;s data. Sync starts once your email is
+            confirmed. Firebase stores your email address and, for Google sign-in, your name. Signing out removes your data from this
             browser; it stays in your account. Erasing everything in Settings while signed in erases it from your
             account too. Delete my account (in Settings) deletes the account and everything synced to it, for good. As
             a guest, nothing is stored outside this browser.
+          </p>
+          <p>
+            <strong>Usage totals.</strong> Once a day, MiOS&apos;s server automatically reads the date each account was
+            made and its activity log, and adds up totals, such as how many people were active, how many tasks were
+            finished and how often AI was used. The activity log has no task titles or medicine names. Only totals are
+            saved, with nothing that says who they came from. Guests aren&apos;t counted.
           </p>
           <p>
             <strong>AI allowance.</strong> Signed-in accounts get real AI, up to 100 requests a day. For now guests get
