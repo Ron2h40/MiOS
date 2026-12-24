@@ -59,6 +59,7 @@ import {
   type ProcessState,
   type Result,
   type Settings,
+  PRESETS_BY_ID,
   pruneEntries,
   type ResourceEntry,
   type Tolerance,
@@ -600,6 +601,8 @@ export const useMios = create<MiosStore>()(
           if (input.protectedOverride) {
             pushEvents({ type: "referee_override", taskId: task.id, blockLabel: "protected time" });
           }
+          // Planned by hand: not a calendar item's time, and not a repeat's own day.
+          if (task.scheduledStart && !input.source && !opts?.id) pushEvents({ type: "task_scheduled", taskId: task.id, change: "set" });
           return task;
         },
 
@@ -619,6 +622,9 @@ export const useMios = create<MiosStore>()(
           }
           if (patch.estimateMinutes && patch.estimateMinutes !== before?.estimateMinutes) {
             pushEvents({ type: "time_guess", taskId: id, minutes: patch.estimateMinutes });
+          }
+          if (before && "scheduledStart" in patch && (patch.scheduledStart ?? "") !== (before.scheduledStart ?? "")) {
+            pushEvents({ type: "task_scheduled", taskId: id, change: !patch.scheduledStart ? "cleared" : before.scheduledStart ? "moved" : "set" });
           }
         },
 
@@ -980,6 +986,8 @@ export const useMios = create<MiosStore>()(
 
         logResource(itemId, opts = {}) {
           const entry = addEntry(itemId, opts);
+          const kind = PRESETS_BY_ID.get(itemId)?.kind;
+          pushEvents({ type: "resource_logged", kind: kind === "food" || kind === "drink" || kind === "sleep" ? kind : "other" });
           // A daily medicine that is this preset: logging it here answers its dose, so the reminder goes away.
           const startHour = get().settings.medDayStartHour ?? 0;
           const day = medDayOf(Date.parse(entry.at), startHour);
@@ -1175,6 +1183,8 @@ export const useMios = create<MiosStore>()(
             repeats: [...s.repeats, series],
             tasks: s.tasks.map((t) => (t.id === task.id ? { ...t, repeat: { seriesId: series.id, day: series.anchorDay } } : t)),
           }));
+          // The start time of the whole repeat, set by hand once.
+          if (task.scheduledStart) pushEvents({ type: "task_scheduled", taskId: task.id, change: "set" });
           return get().tasks.find((t) => t.id === task.id)!;
         },
 

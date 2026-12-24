@@ -8,8 +8,10 @@
  * apps should know about. Raise OLDEST_SAFE_VERSION only when an older app
  * could damage newer data: those apps stop syncing until they're updated.
  * New optional fields need neither, since unknown fields are kept.
+ *
+ * 2: count-only events (see events.ts). An app on 1 keeps them safely.
  */
-export const DATA_VERSION = 1;
+export const DATA_VERSION = 2;
 export const OLDEST_SAFE_VERSION = 1;
 
 export interface DataVersionAnswer {

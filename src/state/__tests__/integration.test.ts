@@ -91,7 +91,7 @@ describe("new task sources feed the same event log", () => {
       { title: "Inbox zero", mode: "work", priority: 3, scheduledStart: today(8), estimateMinutes: 20 },
       { kind: "daily" },
     );
-    expect(types(st().events)).toEqual(["task_created", "time_guess"]);
+    expect(types(st().events)).toEqual(["task_created", "time_guess", "task_scheduled"]);
     expect(st().repeats[0].template).toEqual({ title: "Inbox zero", mode: "work", priority: 3 });
     finish(t.id);
     expect(st().events.some((e) => e.type === "task_completed" && e.taskId === t.id)).toBe(true);

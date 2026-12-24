@@ -1,5 +1,5 @@
 import { addLocalDays, startOfLocalDay } from "./activity";
-import type { MiosEvent } from "./events";
+import { isCountOnly, type MiosEvent } from "./events";
 import type { DailyMed } from "./meds";
 import { TASK_MODES } from "./modes";
 import type { ResourceEntry, ResourceItem } from "./resources";
@@ -240,7 +240,7 @@ export const summarize = (input: SummaryInput): PeriodSummary => {
   let bestDoseRunDay: string | null = null;
   for (const e of input.events) {
     const t = Date.parse(e.at);
-    if (!within(t, from, to)) continue;
+    if (!within(t, from, to) || isCountOnly(e)) continue;
     const n = day(t);
     n.events++;
     // Like the stage-up check: counts start when the stage was entered, or when MiOS was first used.

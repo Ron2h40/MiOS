@@ -1,4 +1,4 @@
-import type { MiosEvent } from "./events";
+import { isCountOnly, type MiosEvent } from "./events";
 import { levelsAt, RESOURCE_KEYS, type ResourceInputs, type ResourceKey } from "./resources";
 import type { SealedPart } from "./sealed";
 import type { Stage } from "./types";
@@ -277,6 +277,7 @@ export const RECORD_RULES = { minValue: 3, minPriorDays: 3 } as const;
 export const recordsOn = (events: readonly MiosEvent[], day: string, sealed?: SealedPart | null): PersonalRecord[] => {
   const perDay = new Map<string, Record<RecordKind, number>>();
   for (const e of events) {
+    if (isCountOnly(e)) continue;
     const k = dayKey(Date.parse(e.at));
     const c = perDay.get(k) ?? { tasksInDay: 0, noAiInDay: 0 };
     if (e.type === "task_completed") c.tasksInDay++;

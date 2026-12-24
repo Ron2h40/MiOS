@@ -412,7 +412,7 @@ const eventItem = (e: MiosEvent, i: number, look: TaskLookup): TimelineItem | nu
         ? { ...base, kind: "task", mode: look.mode(e.taskId), text: `Fixed the time of ${quoted(look.title(e.taskId))}`, sub: `${minutesText(e.fromMinutes)} → ${minutesText(e.toMinutes)}` }
         : null;
     default:
-      // Replaced repeat days, and medicine events (shown from the medicine log, with names).
+      // Replaced repeat days, medicine events (shown from the medicine log, with names), and count-only events.
       return null;
   }
 };

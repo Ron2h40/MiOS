@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { b8Active, B8_MAX_WAIT_MS, B8_QUIET_MS, describeEvent, isB8Trigger, plainNames } from "@/ai/backgroundLog";
+import { b8Active, B8_MAX_WAIT_MS, B8_QUIET_MS, describeEvent, describeRecent, isB8Trigger, plainNames } from "@/ai/backgroundLog";
 import type { AiFeature } from "@/ai/types";
 import { medHabits, type MiosEvent } from "@/core";
 import { callAi, toAiTask, useAi } from "@/state/ai";
@@ -33,7 +33,7 @@ export function AiRuntime() {
       const sentAt = Date.now();
       const r = await callAi("analyze", {
         triggers: batch.map((e) => describeEvent(e, byId)),
-        recentEvents: events.slice(-30).map((e) => describeEvent(e, byId)),
+        recentEvents: describeRecent(events, byId),
         tasks: tasks.filter((t) => t.state !== "done").slice(0, 30).map((t) => toAiTask(t, byId)),
         previousSummary: plainNames(useAi.getState().log[0]?.summary ?? ""),
         habits: medHabits(meds, medLogs, resourceEntries, Date.now(), settings.medDayStartHour ?? 0),

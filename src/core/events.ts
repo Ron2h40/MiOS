@@ -62,7 +62,21 @@ export type MiosEvent =
       fromMinutes: number;
       toMinutes: number;
       where: "finish_check" | "review" | "history";
-    };
+    }
+  | CountOnlyEvent;
+
+/**
+ * Kept only to count which features get used. They change nothing the user
+ * sees (streaks, records, stages, summaries) and never go to the AI: check
+ * with `isCountOnly` anywhere that reads every event.
+ */
+export type CountOnlyEvent =
+  /** A planned start set, moved or cleared by hand. Plans from the AI, a calendar or a repeat aren't logged here. */
+  | { type: "task_scheduled"; at: ISODateTime; stage: Stage; taskId: string; change: "set" | "moved" | "cleared" }
+  /** Something logged in Resources: only the broad kind, never the item. Medicine and nicotine are both "other". */
+  | { type: "resource_logged"; at: ISODateTime; stage: Stage; kind: "food" | "drink" | "sleep" | "other" };
+
+export const isCountOnly = (e: MiosEvent): e is CountOnlyEvent => e.type === "task_scheduled" || e.type === "resource_logged";
 
 export type MiosEventType = MiosEvent["type"];
 

@@ -5,7 +5,7 @@
  * teen stage only. Bursts of actions are grouped into one
  * call so the free AI tier isn't used up.
  */
-import type { MiosEvent, Stage, Task } from "@/core";
+import { isCountOnly, type MiosEvent, type Stage, type Task } from "@/core";
 
 /** Wait this long after the last action before sending a review… */
 export const B8_QUIET_MS = 20_000;
@@ -140,5 +140,15 @@ export const describeEvent = (e: MiosEvent, tasksById: ReadonlyMap<string, Task>
           ? `${when} confirmed ${title(e.taskId)} really took ${e.fromMinutes} min ${place}`
           : `${when} skipped checking the ${e.fromMinutes} min ${title(e.taskId)} took ${place}`;
     }
+    case "task_scheduled":
+    case "resource_logged":
+      return "";
   }
 };
+
+/** The last `n` things done, one line each. Count-only events never go to the AI. */
+export const describeRecent = (events: readonly MiosEvent[], tasksById: ReadonlyMap<string, Task>, n = 30): string[] =>
+  events
+    .filter((e) => !isCountOnly(e))
+    .slice(-n)
+    .map((e) => describeEvent(e, tasksById));
