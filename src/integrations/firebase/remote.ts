@@ -11,6 +11,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   Timestamp,
   where,
@@ -19,7 +20,7 @@ import {
 } from "firebase/firestore";
 import type { ChunkHead, MonthChunk, MonthDetails } from "@/core";
 import { firestore } from "./client";
-import { docId, idOfDoc } from "./reconcile";
+import { docId, hashOf, idOfDoc } from "./reconcile";
 
 /**
  * Firestore reads and writes for sync. Data lives at
@@ -28,6 +29,22 @@ import { docId, idOfDoc } from "./reconcile";
  */
 
 const MAX_BATCH = 400; // Firestore allows 500 writes per batch; keep headroom.
+/** Checked writes read every item first, so they count twice against the same 500. */
+const MAX_CHECKED = 150;
+
+/**
+ * The account holds something this device hasn't heard about yet, so the
+ * write was refused rather than written over it. The live listener brings the
+ * newer copy in a moment; the change is merged with it and sent again.
+ */
+export class ConflictError extends Error {
+  readonly code = "conflict";
+  constructor(readonly ids: readonly string[]) {
+    super(`${ids.length} item(s) changed in the account since this device last heard.`);
+  }
+}
+
+export const isConflict = (e: unknown): boolean => (e as { code?: string })?.code === "conflict";
 
 const col = (uid: string, name: string) => collection(firestore(), "users", uid, name);
 
@@ -42,17 +59,58 @@ export const readAll = async (uid: string, name: string): Promise<Map<string, st
   return out;
 };
 
-/** Write a set of changes: JSON to save, or null to delete. Split into batches. */
-export const writeAll = async (uid: string, name: string, changes: ReadonlyMap<string, string | null>): Promise<void> => {
+/**
+ * Write a set of changes: JSON to save, or null to delete.
+ *
+ * With `expected` (the hash of what this device last heard for each item, or
+ * null for "wasn't there"), every item is read inside a transaction and the
+ * write happens only if the account still holds that. This matters most when
+ * the connection drops: a plain batch is queued by Firestore and sent on
+ * reconnect, writing whole items over whatever another device changed
+ * meanwhile. A transaction can't be queued — offline it fails, so the change
+ * stays here, waiting to be merged with what the other device did.
+ *
+ * Costs one read per item written. Without `expected` the write is a plain
+ * batch, for data nothing merges into (deleting an account).
+ */
+export const writeAll = async (
+  uid: string,
+  name: string,
+  changes: ReadonlyMap<string, string | null>,
+  expected?: ReadonlyMap<string, string | null>,
+): Promise<void> => {
   const entries = [...changes];
-  for (let i = 0; i < entries.length; i += MAX_BATCH) {
-    const batch = writeBatch(firestore());
-    for (const [id, v] of entries.slice(i, i + MAX_BATCH)) {
-      const ref = doc(col(uid, name), docId(id));
-      if (v === null) batch.delete(ref);
-      else batch.set(ref, { v, t: serverTimestamp() });
+  if (!expected) {
+    for (let i = 0; i < entries.length; i += MAX_BATCH) {
+      const batch = writeBatch(firestore());
+      for (const [id, v] of entries.slice(i, i + MAX_BATCH)) {
+        const ref = doc(col(uid, name), docId(id));
+        if (v === null) batch.delete(ref);
+        else batch.set(ref, { v, t: serverTimestamp() });
+      }
+      await batch.commit();
     }
-    await batch.commit();
+    return;
+  }
+  for (let i = 0; i < entries.length; i += MAX_CHECKED) {
+    const part = entries.slice(i, i + MAX_CHECKED);
+    await runTransaction(firestore(), async (tx) => {
+      const refs = part.map(([id]) => doc(col(uid, name), docId(id)));
+      // Every read first: a transaction allows no read after its first write.
+      const snaps = await Promise.all(refs.map((ref) => tx.get(ref)));
+      const clashed: string[] = [];
+      snaps.forEach((snap, j) => {
+        const [id] = part[j];
+        if (!expected.has(id)) return;
+        const v = snap.get("v");
+        if ((typeof v === "string" ? hashOf(v) : null) !== expected.get(id)) clashed.push(id);
+      });
+      if (clashed.length) throw new ConflictError(clashed);
+      part.forEach(([, v], j) => {
+        if (v === null) tx.delete(refs[j]);
+        else tx.set(refs[j], { v, t: serverTimestamp() });
+      });
+    });
   }
 };
 

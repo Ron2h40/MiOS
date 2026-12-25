@@ -13,6 +13,7 @@ import {
   deleteAllBackups,
   deleteAllChunks,
   deleteOldBackups,
+  isConflict,
   isDenied,
   listBackups,
   openCollection,
@@ -189,12 +190,16 @@ interface Session {
   flushing: boolean;
   again: boolean;
   stopped: boolean;
+  /** Rounds in a row the account held something newer than this device had heard. */
+  clashes: number;
 }
 
 let session: Session | null = null;
 let decide: ((keepLocal: boolean) => void) | null = null;
 
 const SAVE_DELAY_MS = 800;
+/** Rounds of "changed elsewhere" in a row before MiOS stops retrying and says so. */
+const MAX_CLASHES = 5;
 /** Hidden at least this long: reconnect when the page is shown again. */
 const RECONNECT_AFTER_MS = 30_000;
 
@@ -240,6 +245,7 @@ const flush = async (s: Session): Promise<void> => {
   s.flushing = true;
   try {
     let wrote = false;
+    let clashed = false;
     for (const side of SIDES) {
       const state = side.get();
       for (const c of side.collections) {
@@ -265,8 +271,16 @@ const flush = async (s: Session): Promise<void> => {
         if (!wrote) set({ phase: "saving" });
         wrote = true;
         try {
-          await writeAll(s.uid, c.name, changes);
+          // What the account should still hold for each of these, so a change
+          // made elsewhere since isn't written over.
+          await writeAll(s.uid, c.name, changes, new Map([...changes.keys()].map((id) => [id, base.get(id) ?? null])));
         } catch (e) {
+          // Changed elsewhere: leave this one unsaved. The listener brings the
+          // newer copy, onRemote merges, and the result is sent after.
+          if (isConflict(e)) {
+            clashed = true;
+            continue;
+          }
           if (!isDenied(e)) throw e;
           s.blocked.add(c.name);
           continue;
@@ -276,7 +290,20 @@ const flush = async (s: Session): Promise<void> => {
       }
     }
     if (wrote) saveBase(s.uid, s.base, s.text);
-    syncedState(s);
+    if (!clashed) {
+      s.clashes = 0;
+      syncedState(s);
+      return;
+    }
+    // Normally the newer copy is already on its way. If it never comes, stop
+    // asking rather than reading the same items over and over.
+    if (++s.clashes > MAX_CLASHES) {
+      s.clashes = 0;
+      set({ phase: "error", message: "Another device changed the same thing at the same time. Your changes are saved here. Press Try again." });
+      return;
+    }
+    set({ phase: "saving" });
+    schedule(s);
   } catch (e) {
     set({ phase: "error", message: syncMessage(e) });
   } finally {
@@ -368,7 +395,7 @@ const syncedState = (s: Session) => {
 /** Start syncing an account: reconcile with the account, then keep both in step. */
 const start = async (uid: string): Promise<void> => {
   stop();
-  const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false };
+  const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false, clashes: 0 };
   session = s;
   set({ phase: "starting", message: undefined, choice: undefined, firstSync: !loadSaved(uid) });
   setOwner(uid);
@@ -461,7 +488,10 @@ const start = async (uid: string): Promise<void> => {
         if (plan.toLocal.size) side.set(c.apply(side.get(), plan.toLocal));
         if (plan.toRemote.size) {
           try {
-            await writeAll(uid, c.name, plan.toRemote);
+            // The account as this first read found it: anything written since is merged in instead.
+            const was = remote.get(c.name);
+            const v = (id: string) => was?.get(id);
+            await writeAll(uid, c.name, plan.toRemote, new Map([...plan.toRemote.keys()].map((id) => [id, v(id) === undefined ? null : hashOf(v(id)!)])));
           } catch (e) {
             if (!isDenied(e)) throw e;
             s.blocked.add(c.name);
@@ -636,7 +666,11 @@ export const restoreBackup = async (id: string): Promise<void> => {
         return changes;
       };
       const toRemote = diff(now.get(c.name)!);
-      if (toRemote.size) await writeAll(uid, c.name, toRemote);
+      // The account as it was read a moment ago: a change from another device since stops the restore rather than erasing it.
+      const had = now.get(c.name)!;
+      if (toRemote.size) {
+        await writeAll(uid, c.name, toRemote, new Map([...toRemote.keys()].map((id) => [id, had.has(id) ? hashOf(had.get(id)!) : null])));
+      }
       const toLocal = diff(c.read(side.get()));
       if (toLocal.size) side.set(c.apply(side.get(), toLocal));
       base.set(c.name, new Map([...wanted].map(([k, v]) => [k, hashOf(v)])));
@@ -819,6 +853,7 @@ const syncMessage = (e: unknown): string => {
   }
   if (code === "unavailable") return "No connection. Changes are saved here and sync when you're back online.";
   if (code === "resource-exhausted") return "The sync limit for today is used up. Changes are saved here and sync later.";
+  if (code === "conflict") return "Another device changed the same thing at the same time. Your changes are saved here. Press Try again.";
   return "Sync stopped. Your changes are saved in this browser.";
 };
 

@@ -23,22 +23,41 @@ const fake = vi.hoisted(() => {
   // Sealed months: id → the chunk as saved (JSON, as Firestore would hold it).
   const chunks = new Map<string, string>();
   const chunkState = { backupFails: false, readBackDrops: false };
-  return { cols, listeners, state, col, unavailable, backups, chunksDeleted: 0, chunks, chunkState };
+  /** Every write asked of the account, and whether it checked what was there first. */
+  const writes: { name: string; checked: boolean }[] = [];
+  return { cols, listeners, state, col, unavailable, backups, chunksDeleted: 0, chunks, chunkState, writes };
 });
 
-vi.mock("@/integrations/firebase/remote", () => ({
+vi.mock("@/integrations/firebase/remote", async () => {
+  const { hashOf } = await import("@/integrations/firebase/reconcile");
+  return {
   readAll: async (_uid: string, name: string) => {
     if (fake.state.offline) throw fake.unavailable();
     return new Map(fake.col(name));
   },
-  writeAll: async (_uid: string, name: string, changes: ReadonlyMap<string, string | null>) => {
+  /**
+   * Like the real one: a checked write is a transaction, which Firestore
+   * can't queue, so offline it fails and the change waits here. (A plain
+   * batch would be queued and sent on reconnect, writing over whatever
+   * another device changed meanwhile.)
+   */
+  writeAll: async (_uid: string, name: string, changes: ReadonlyMap<string, string | null>, expected?: ReadonlyMap<string, string | null>) => {
+    fake.writes.push({ name, checked: !!expected });
     if (fake.state.offline) throw fake.unavailable();
     const c = fake.col(name);
+    if (expected) {
+      const clashed = [...changes.keys()].filter((id) => {
+        const v = c.get(id);
+        return expected.has(id) && (v === undefined ? null : hashOf(v)) !== expected.get(id);
+      });
+      if (clashed.length) throw Object.assign(new Error("changed elsewhere"), { code: "conflict" });
+    }
     for (const [id, v] of changes) {
       if (v === null) c.delete(id);
       else c.set(id, v);
     }
   },
+  isConflict: (e: unknown) => (e as { code?: string })?.code === "conflict",
   deleteAll: async (_uid: string, names: readonly string[]) => {
     for (const n of names) fake.cols.delete(n);
     return [];
@@ -101,7 +120,8 @@ vi.mock("@/integrations/firebase/remote", () => ({
       stop: () => void set.delete(on),
     };
   },
-}));
+  };
+});
 vi.mock("@/integrations/firebase/auth", async (orig) => ({
   ...(await orig<object>()),
   watchAccount: (cb: (a: unknown) => void) => {
@@ -211,6 +231,7 @@ beforeEach(() => {
   fake.chunks.clear();
   fake.chunkState.backupFails = false;
   fake.chunkState.readBackDrops = false;
+  fake.writes.splice(0);
   storage.clear();
   st().reset();
   useAi.getState().reset();
@@ -450,6 +471,38 @@ describe("the same task changed on two devices", () => {
     await settle();
     expect(task(a.id)).toMatchObject({ priority: 1, deadline: due });
     expect(remoteTask(a.id)).toMatchObject({ priority: 1, deadline: due });
+  });
+
+  it("every change checks what the account holds first, so Firestore can't queue it while offline", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+    st().updateTask(a.id, { priority: 1 });
+    st().deleteTask(a.id);
+    await settle();
+    expect(fake.writes.length).toBeGreaterThan(0);
+    expect(fake.writes.filter((w) => !w.checked)).toEqual([]);
+  });
+
+  it("a change this device hasn't heard about yet isn't written over", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    // The other device renames it. The change is in the account, but hasn't reached here.
+    other.quietPut("tasks", a.id, { ...remoteTask(a.id)!, title: "Essay draft", updatedAt: new Date().toISOString() });
+    st().updateTask(a.id, { priority: 1 });
+    await settle();
+    // The rename is still there, and this device's change is still waiting.
+    expect(remoteTask(a.id)?.title).toBe("Essay draft");
+    expect(remoteTask(a.id)?.priority).not.toBe(1);
+    expect(task(a.id)).toMatchObject({ title: "Essay", priority: 1 });
+
+    // Now it arrives: the two are settled and the result is saved.
+    other.put("tasks", a.id, remoteTask(a.id)!);
+    await settle();
+    expect(task(a.id)).toMatchObject({ title: "Essay draft", priority: 1 });
+    expect(remoteTask(a.id)).toMatchObject({ title: "Essay draft", priority: 1 });
   });
 });
 
