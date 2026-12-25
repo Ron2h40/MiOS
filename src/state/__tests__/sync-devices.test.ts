@@ -504,6 +504,48 @@ describe("the same task changed on two devices", () => {
     expect(task(a.id)).toMatchObject({ title: "Essay draft", priority: 1 });
     expect(remoteTask(a.id)).toMatchObject({ title: "Essay draft", priority: 1 });
   });
+
+  // The same field changed on both devices: one of them has to go. It's the
+  // later change that stays, whichever device reached the account first.
+  it("renamed on both while offline, the other device later: its name stays, though this device reconnects last", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    fake.state.offline = true;
+    fake.listeners.clear();
+    st().updateTask(a.id, { title: "Essay here" });
+    await settle();
+    // A minute later on the other device, which gets back online first.
+    tick(1);
+    other.quietPut("tasks", a.id, { ...remoteTask(a.id)!, title: "Essay there", updatedAt: new Date().toISOString() });
+
+    fake.state.offline = false;
+    retrySync();
+    await settle();
+    expect(task(a.id)?.title).toBe("Essay there");
+    expect(remoteTask(a.id)?.title).toBe("Essay there");
+  });
+
+  it("renamed on both while offline, this device later: its name stays, though this device reconnects last", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    fake.state.offline = true;
+    fake.listeners.clear();
+    // The other device renames it and gets back online first; this device's rename comes a minute later.
+    other.quietPut("tasks", a.id, { ...remoteTask(a.id)!, title: "Essay there", updatedAt: new Date().toISOString() });
+    tick(1);
+    st().updateTask(a.id, { title: "Essay here" });
+    await settle();
+
+    fake.state.offline = false;
+    retrySync();
+    await settle();
+    expect(task(a.id)?.title).toBe("Essay here");
+    expect(remoteTask(a.id)?.title).toBe("Essay here");
+  });
 });
 
 describe("other things changed on two devices", () => {
