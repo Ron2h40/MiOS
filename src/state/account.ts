@@ -187,6 +187,8 @@ interface Session {
   timer?: ReturnType<typeof setTimeout>;
   /** Collections the security rules refuse: left alone, everything else keeps syncing. */
   blocked: Set<string>;
+  /** Collections holding an item too big for the account: that item waits here, the rest syncs. */
+  big: Set<string>;
   flushing: boolean;
   again: boolean;
   stopped: boolean;
@@ -200,6 +202,18 @@ let decide: ((keepLocal: boolean) => void) | null = null;
 const SAVE_DELAY_MS = 800;
 /** Rounds of "changed elsewhere" in a row before MiOS stops retrying and says so. */
 const MAX_CLASHES = 5;
+/**
+ * The most one item can be, as the account stores it: the security rules
+ * refuse 1,000,000 characters or more, and Firestore refuses a document over
+ * 1 MiB whatever it holds. Checked here, in bytes, so one outsized item waits
+ * on this device instead of the write failing and taking everything else with
+ * it.
+ */
+const MAX_ITEM_BYTES = 1_000_000;
+
+/** Is this item too big for the account? Measured only when it could be. */
+const tooBig = (v: string): boolean => v.length * 3 >= MAX_ITEM_BYTES && new TextEncoder().encode(v).length >= MAX_ITEM_BYTES;
+
 /** Hidden at least this long: reconnect when the page is shown again. */
 const RECONNECT_AFTER_MS = 30_000;
 
@@ -246,6 +260,8 @@ const flush = async (s: Session): Promise<void> => {
   try {
     let wrote = false;
     let clashed = false;
+    // Worked out again every round, so it clears itself once the item is made smaller or deleted.
+    s.big.clear();
     for (const side of SIDES) {
       const state = side.get();
       for (const c of side.collections) {
@@ -255,6 +271,12 @@ const flush = async (s: Session): Promise<void> => {
         const changes = new Map<string, string | null>();
         for (const [id, v] of local) if (base.get(id) !== hashOf(v)) changes.set(id, v);
         for (const id of base.keys()) if (!local.has(id)) changes.set(id, null);
+        // Too big for the account: left out, so the others in here still save.
+        for (const [id, v] of changes) {
+          if (v === null || !tooBig(v)) continue;
+          changes.delete(id);
+          s.big.add(c.name);
+        }
         if (!changes.size) continue;
         // Checked again right before writing: another tab may have signed out meanwhile.
         if (!ownsCopy(s.uid)) return abandon(s);
@@ -352,7 +374,13 @@ const onRemote = (s: Session, side: Side<unknown>, c: Collection<unknown>, chang
   }
   if (toLocal.size) side.set(c.apply(side.get(), toLocal));
   saveBase(s.uid, s.base, s.text);
-  if (pending) schedule(s);
+  if (pending) {
+    // A newer copy arrived and was settled, so the next round has something new
+    // to save: that isn't the standstill MAX_CLASHES is there to stop. Two
+    // devices changing the same thing over and over keep retrying, and settle.
+    s.clashes = 0;
+    schedule(s);
+  }
 };
 
 const counts = (data: MiosData) => data.tasks.length + data.archive.length;
@@ -385,17 +413,24 @@ export const partialSyncMessage = (blocked: Iterable<string>): string => {
   return `Your ${inWords(names)} can't sync: the server's rules don't allow ${them} yet. They're kept in this browser; everything else syncs.`;
 };
 
-/** Synced, or synced except for what the server's rules refuse. */
+/** What the account menu says when one item is past the size the account takes. */
+export const tooBigMessage = (big: Iterable<string>): string => {
+  const names = [...big].map((n) => LABEL[n] ?? n);
+  return `Something in your ${inWords(names)} is too big to sync (over 1 MB), so it's kept in this browser. Making it shorter, or deleting it, lets it save; everything else syncs.`;
+};
+
+/** Synced, or synced except for what the account won't take. */
 const syncedState = (s: Session) => {
   const at = new Date().toISOString();
-  if (!s.blocked.size) return set({ phase: "synced", message: undefined, lastSyncedAt: at });
-  set({ phase: "partial", lastSyncedAt: at, message: partialSyncMessage(s.blocked) });
+  if (!s.blocked.size && !s.big.size) return set({ phase: "synced", message: undefined, lastSyncedAt: at });
+  const parts = [s.blocked.size ? partialSyncMessage(s.blocked) : "", s.big.size ? tooBigMessage(s.big) : ""].filter(Boolean);
+  set({ phase: "partial", lastSyncedAt: at, message: parts.join(" ") });
 };
 
 /** Start syncing an account: reconcile with the account, then keep both in step. */
 const start = async (uid: string): Promise<void> => {
   stop();
-  const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), flushing: false, again: false, stopped: false, clashes: 0 };
+  const s: Session = { uid, base: new Map(), text: new Map(), stops: [], blocked: new Set(), big: new Set(), flushing: false, again: false, stopped: false, clashes: 0 };
   session = s;
   set({ phase: "starting", message: undefined, choice: undefined, firstSync: !loadSaved(uid) });
   setOwner(uid);
@@ -486,6 +521,14 @@ const start = async (uid: string): Promise<void> => {
         if (s.blocked.has(c.name)) continue;
         const plan = plans.get(c.name)!;
         if (plan.toLocal.size) side.set(c.apply(side.get(), plan.toLocal));
+        // Too big for the account: left out of this write, and out of the base,
+        // so it stays a pending change and the rest of the collection still saves.
+        for (const [id, v] of plan.toRemote) {
+          if (v === null || !tooBig(v)) continue;
+          plan.toRemote.delete(id);
+          plan.base.delete(id);
+          s.big.add(c.name);
+        }
         if (plan.toRemote.size) {
           try {
             // The account as this first read found it: anything written since is merged in instead.

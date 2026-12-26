@@ -546,6 +546,95 @@ describe("the same task changed on two devices", () => {
     expect(task(a.id)?.title).toBe("Essay here");
     expect(remoteTask(a.id)?.title).toBe("Essay here");
   });
+
+  it("the other device changing it again every time: MiOS keeps settling instead of giving up", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    // Seven rounds, more than the five in a row MiOS stops at. Each one clashes,
+    // but each one also brings a newer copy to settle, so it isn't a standstill.
+    for (let i = 0; i < 7; i++) {
+      other.quietPut("tasks", a.id, { ...remoteTask(a.id)!, title: `Essay there ${i}`, updatedAt: new Date().toISOString() });
+      st().updateTask(a.id, { priority: ((i % 5) + 1) as 1 });
+      await vi.advanceTimersByTimeAsync(900);
+      expect(useAccount.getState().phase).not.toBe("error");
+      // Now the newer copy reaches this device, and the next round is on its way.
+      other.put("tasks", a.id, remoteTask(a.id)!);
+      tick(1);
+    }
+
+    await settle();
+    expect(useAccount.getState().phase).not.toBe("error");
+    expect(task(a.id)?.title).toBe("Essay there 6");
+    expect(remoteTask(a.id)?.title).toBe("Essay there 6");
+  });
+
+  it("changed elsewhere with nothing arriving here: MiOS stops retrying and says the changes are safe", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    // In the account, but never delivered here: every retry reads the same thing.
+    other.quietPut("tasks", a.id, { ...remoteTask(a.id)!, title: "Essay draft", updatedAt: new Date().toISOString() });
+    st().updateTask(a.id, { priority: 1 });
+    await settle(8000);
+
+    expect(useAccount.getState().phase).toBe("error");
+    expect(useAccount.getState().message).toContain("Try again");
+    // Neither side lost anything.
+    expect(remoteTask(a.id)?.title).toBe("Essay draft");
+    expect(task(a.id)).toMatchObject({ title: "Essay", priority: 1 });
+  });
+});
+
+describe("an item too big for the account", () => {
+  const huge = () => "x".repeat(1_000_001);
+
+  it("waits on this device, and the rest of the tasks still sync", async () => {
+    await signIn();
+    const a = add("Essay");
+    const b = add("Laundry");
+    await settle();
+
+    st().updateTask(a.id, { title: huge() });
+    st().updateTask(b.id, { priority: 1 });
+    await settle();
+
+    // The account keeps the copy it had of the big one, and takes the other change.
+    expect(remoteTask(a.id)?.title).toBe("Essay");
+    expect(remoteTask(b.id)?.priority).toBe(1);
+    expect(task(a.id)?.title).toHaveLength(1_000_001);
+    expect(useAccount.getState().phase).toBe("partial");
+    expect(useAccount.getState().message).toContain("too big");
+  });
+
+  it("saves once it's made smaller, and the message goes", async () => {
+    await signIn();
+    const a = add("Essay");
+    await settle();
+
+    st().updateTask(a.id, { title: huge() });
+    await settle();
+    expect(useAccount.getState().phase).toBe("partial");
+
+    st().updateTask(a.id, { title: "Essay, shorter" });
+    await settle();
+    expect(remoteTask(a.id)?.title).toBe("Essay, shorter");
+    expect(useAccount.getState().phase).toBe("synced");
+  });
+
+  it("left behind by a first sign-in too, which syncs everything else", async () => {
+    const a = add("Essay");
+    const b = add("Laundry");
+    st().updateTask(a.id, { title: huge() });
+    await signIn();
+
+    expect(remoteTask(a.id)).toBeUndefined();
+    expect(remoteTask(b.id)?.title).toBe("Laundry");
+    expect(task(a.id)?.title).toHaveLength(1_000_001);
+    expect(useAccount.getState().message).toContain("too big");
+  });
 });
 
 describe("other things changed on two devices", () => {
